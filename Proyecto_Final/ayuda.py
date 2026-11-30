@@ -29,13 +29,13 @@ PROGRAMAS = [
     ("PRUEBA FINAL", [
         ("robot.py", "Programa de la prueba: espera el boton, recorre las puertas, esquiva y se estaciona en el ArUco",
          [], "--sim  --sin-camara  --sin-visor  --max-s S"),
-        ("recorrido_manual.py", "Respaldo del exterior: grabar empujando el robot, promediar pasadas y repetir por odometria",
+        ("recorrido_manual.py", "Respaldo del exterior: manejar el robot desde la laptop, grabar PWM y sensores, y repetir la pasada",
          [("(nada)", "menu interactivo: grabar / ajustar / correr / listar / borrar / terminar"),
-          ("grabar", "una pasada empujando el robot; boton o Enter = inicio y fin"),
-          ("ajustar", "combina las pasadas en recorridos/recorrido_final.*"),
-          ("correr", "repite el recorrido final; boton o Enter = arrancar, boton = paro"),
+          ("grabar", "teleoperacion (w/s/a/d/q/e, potencia +/- 1-9, l lazo, m armar) y g = grabar pasada"),
+          ("ajustar", "compara las pasadas, promedio y mejor pasada en recorridos/recorrido_final.*"),
+          ("correr", "repite la mejor pasada: PWM grabado + correccion por odometria (o --modo trayectoria)"),
           ("listar", "pasadas guardadas y el ultimo ajuste")],
-         "--vel V  --vel-grabada  --ir  --sim"),
+         "--pasada NOMBRE  --escala-pwm K  --sin-correccion  --modo trayectoria  --sim"),
     ]),
     ("PRUEBAS POR PARTES (en el robot)", [
         ("cruzar_puertas.py", "Cruza la puerta de conos que tiene enfrente y busca la siguiente, en cualquier lugar (sin croquis)",

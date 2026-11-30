@@ -91,6 +91,13 @@ class Mundo:
         self.t_cmd = 0.0
         self.armado = False
         self.conteos = [0.0] * 4
+        # Lazo abierto (P): rueda [rad/s] = ganancia * bateria * (|pwm| - zona muerta), con signo.
+        # Ganancias distintas por rueda para que el lazo abierto se desvie como el robot real.
+        self.pwm = [0.0] * 4
+        self.modo_pwm = False
+        self.pwm_muerto = 90.0
+        self.pwm_ganancia = (0.053, 0.049, 0.053, 0.056)
+        self.bateria = 1.0
         self.error_escala, self.deriva = error_escala, math.radians(deriva_dps)
         self.servo, self.servo_dir, self.barrido = 0.0, 1, (0.0, 150.0)
         self.segs = _segmentos()
@@ -109,10 +116,18 @@ class Mundo:
         if partes[0] == "V" and self.armado:
             self.cmd = [int(partes[1]) / 1000, int(partes[2]) / 1000, math.radians(int(partes[3]))]
             self.t_cmd = time.monotonic()
+            self.modo_pwm = False
+        elif partes[0] == "P" and self.armado:
+            self.pwm = [max(-255, min(255, int(p))) for p in partes[1:5]]
+            self.t_cmd = time.monotonic()
+            self.modo_pwm = True
         elif partes[0] == "X":
             self.cmd = [0.0, 0.0, 0.0]
+            self.pwm = [0.0] * 4
         elif partes[0] == "A" and len(partes) > 1:
             self.armado = partes[1] == "1"
+            if not self.armado:
+                self.cmd, self.pwm = [0.0, 0.0, 0.0], [0.0] * 4
         elif partes[0] == "?":
             self.puerto_loco.entregar(P.armar("I", "LOCO", "sim"))
 
@@ -137,6 +152,13 @@ class Mundo:
                 self.armado = True
             if t - self.t_cmd > 0.5:
                 self.cmd = [0.0, 0.0, 0.0]
+                self.pwm = [0.0] * 4
+            if self.modo_pwm:
+                w = [math.copysign(max(0.0, abs(p) - self.pwm_muerto) * g * self.bateria, p)
+                     for p, g in zip(self.pwm, self.pwm_ganancia)]
+                r, l = config.RADIO_RUEDA, config.L_GEOM
+                self.cmd = [r / 4 * sum(w), r / 4 * (-w[0] + w[1] + w[2] - w[3]),
+                            r / (4 * l) * (-w[0] + w[1] - w[2] + w[3])]
             for i in range(3):        # respuesta de primer orden (~0.1 s)
                 self.v[i] += (self.cmd[i] - self.v[i]) * min(1.0, dt / 0.1)
             vx, vy, wz = self.v
@@ -181,8 +203,9 @@ class Mundo:
         self.seq["T"] += 1
         if k % 2 == 0:
             flags = 1 if self.armado else 0
+            flags |= 32 if self.modo_pwm else 0
             self.puerto_loco.entregar(P.armar("L", self.seq["L"], ms, *[round(c) for c in self.conteos],
-                                              0, 0, 0, 0, 0, 0, 0, 0, flags))
+                                              0, 0, 0, 0, *[round(p) for p in self.pwm], flags))
             self.seq["L"] += 1
         if k % 4 == 0:
             ds = []

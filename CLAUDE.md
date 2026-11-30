@@ -22,4 +22,4 @@ Raspberry Pi 5 (Python en `Proyecto_Final/`) maestra; dos ESP32 esclavos por USB
 - A velocidades bajas los motores no arrancan: no plantear pruebas ni calibraciones a velocidad muy baja. Pisos en `config.py` (`V_RUEDA_MIN`, `V_RUEDA_MIN_GIRO`).
 - Afuera el sol satura los IR (Sharp, KY-032): obstáculos solo dentro del aula (`OBSTACULOS_DESDE_PUERTA = "P3"`).
 - Cable del servo intermitente: plan B con sensores fijos (`BARRIDO_AMPLITUD_DEG = 0`).
-- Respaldo del exterior sin cámara: `recorrido_manual.py` (grabar empujando, ajustar, repetir por odometría). Aún no enlazado con `robot.py`.
+- Afuera el robot tiene baja potencia y algunas ruedas no arrancan en ciertos movimientos con el PI. Respaldo: `recorrido_manual.py` (teleop con PWM directo, grabar, repetir el PWM con corrección por odometría). Aún no enlazado con `robot.py`.

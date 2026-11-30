@@ -26,7 +26,7 @@ def subcomandos_reales(texto):
         if isinstance(nodo, ast.Call) and getattr(nodo.func, "attr", "") == "add_parser" and nodo.args:
             subs.add(nodo.args[0].value)
         if isinstance(nodo, ast.Call) and getattr(nodo.func, "attr", "") == "add_argument" and nodo.args \
-                and getattr(nodo.args[0], "value", "") == "modo":
+                and getattr(nodo.args[0], "value", "") in ("modo", "modo_cmd"):
             for kw in nodo.keywords:
                 if kw.arg == "choices":
                     subs |= {e.value for e in kw.value.elts}

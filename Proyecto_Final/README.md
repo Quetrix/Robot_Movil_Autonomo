@@ -29,7 +29,7 @@ Navegación, visión, odometría, diagnóstico y grabación de datos para la pru
 | `enlaces.py`, `protocolo.py` | Puertos USB: identificación, hilos lectores, checksum, contadores de pérdida, reconexión |
 | `registro.py` | Graba cada corrida en `registros/<fecha_hora>/` |
 | `diagnostico.py` | `puertos`, `salud`, `monitor`, `teleop`, `servo`, `camara` |
-| `recorrido_manual.py` | Respaldo del tramo exterior: grabar pasadas empujando el robot, promediarlas y repetir el recorrido por odometría (ver abajo) |
+| `recorrido_manual.py` | Respaldo del tramo exterior: manejar el robot desde la laptop (PWM directo), grabar PWM, odometría y sensores, y repetir la pasada (ver abajo) |
 | `calibrar.py` | `ff`, `pi`, `odometria`, `lag`, `sharp`, `camara`; cada una guarda su CSV |
 | `exportar.py` | Pasa un registro a CSV por tipo de trama y escribe `resumen.txt` con las pérdidas; `--zip` para compartirlo |
 | `sim.py` | Simulador de los dos ESP32 y la cámara para probar sin robot |
@@ -63,7 +63,7 @@ python3 diagnostico.py monitor --barrer   # tasas, pérdidas, RPM, TF, Sharp, fa
 python3 diagnostico.py teleop         # mover con el teclado; r arma, espacio para
 python3 robot.py                      # la prueba: arranca con el botón
 python3 robot.py --sim                # en la laptop, sin robot
-python3 recorrido_manual.py           # respaldo del exterior: grabar / ajustar / correr (menú)
+python3 recorrido_manual.py           # respaldo del exterior: grabar (teleop) / ajustar / correr (menú)
 ```
 
 El botón del robot (en el ESP32 de locomoción) alterna **armado / desarmado**. Armar arranca la misión. Desarmar es el paro de emergencia: los motores se cortan en el ESP32 sin depender de la Pi, y al volver a armar la misión sigue donde iba. El LED del ESP32 de locomoción está encendido mientras está armado y parpadea rápido si hubo stall.
@@ -161,13 +161,15 @@ Todos los GND unidos.
 
 ## Recorrido manual (respaldo del tramo exterior)
 
-`recorrido_manual.py` permite recorrer el exterior (inicio → P3) sin cámara: se graba empujando el robot y luego lo repite solo.
+`recorrido_manual.py` es el plan de emergencia para el exterior (inicio → P3) si el robot no se mueve bien solo: se maneja desde la laptop (SSH), se graba y luego lo repite. Detalle de teclas y opciones: `python3 ayuda.py recorrido grabar`.
 
-1. **Grabar** (`g`): robot en la marca de inicio (posición **y** rumbo marcados con cinta). El botón del robot (o Enter) empieza; se empuja el robot desarmado (motores libres) hasta el final; el botón (o Enter) termina. El programa vuelve a desarmar tras cada pulsación, así que los motores nunca reciben comando. Guarda los conteos crudos en `recorridos/pasada_<fecha>.csv` e imprime distancia, rapidez, pose final y el residuo de ruedas (Mecanum sin deslizamiento: w0 + w1 − w2 − w3 = 0; > 5 % sugiere deslizamiento, repetir la pasada).
-2. **Ajustar** (`a`): recalcula cada pasada con `RADIO_RUEDA` y `L_GEOM` actuales, las alinea por longitud de arco normalizada y promedia posición, rumbo y rapidez. Descarta pasadas de longitud distinta (> 15 % de la mediana) o alejadas del promedio (RMS > máx(5 cm, 2.5 × mediana)); con menos de 3 pasadas no puede descartar. Escribe `recorridos/recorrido_final.csv`, `.json` y `.png` (si hay matplotlib).
-3. **Correr** (`c`): misma marca de inicio; botón (o Enter) arranca. Sigue la trayectoria promediada en lazo cerrado con la odometría (persecución de un punto 20 cm adelante + rumbo grabado). `--vel 0.20` (por defecto) o `--vel-grabada` (rapidez promedio grabada, limitada a 0.15–0.30 m/s). El botón es el paro; al rearmar sigue. Se detiene si no avanza en 8 s. KY-032 frontal ignorado por defecto (el sol da falsos); `--ir` lo habilita.
+1. **Grabar** (`g` en el menú o `recorrido_manual.py grabar`): teleoperación tecla a tecla. `w/s` adelante/atrás, `a/d` izquierda/derecha, `q/e` giro; cada tecla prende o apaga ese movimiento y se combinan (`w` + `q` = curva). Espacio para. **Lazo abierto por defecto:** manda PWM directo (`P`) con la mezcla Mecanum normalizada, así se evita el PI y el feedforward que no arrancan algunos motores; `+/-` o `1`–`9` cambian la potencia (110–255 PWM). `l` pasa a lazo cerrado (`V`, `+/-` cambian m/s). `m` arma/desarma (o el botón). `g` empieza y termina una pasada; se pueden grabar varias en la misma sesión volviendo a la marca de inicio. Cada pasada queda en `recorridos/pasada_<fecha>/`: `loco.csv` (trama L completa: conteos, referencia, **PWM aplicado**, flags), `tf.csv`, `sharp.csv`, `teclas.csv`, `comandos.csv`, `info.json`. Al terminar imprime distancia, giro, rapidez, PWM medio y el residuo de ruedas (w0 + w1 − w2 − w3; > 5 % = deslizamiento o rueda trabada).
+2. **Ajustar** (`a`): recalcula la odometría de cada pasada, las promedia por longitud de arco, mide la desviación de cada una (descarta las alejadas si hay ≥ 3) y marca como **mejor** la más cercana al promedio. Escribe `recorridos/recorrido_final.csv/.json/.png`.
+3. **Correr** (`c`): misma marca de inicio; botón o Enter arranca, botón = paro (el tiempo de la pasada se congela mientras está desarmado).
+   - `--modo pwm` (por defecto): reproduce en el tiempo el PWM de la mejor pasada (o `--pasada NOMBRE`) y le suma una corrección proporcional al error de pose respecto a esa pasada (Kp 1.5 /s en posición, 2 /s en rumbo, máx. ±60 PWM por rueda), convertida a PWM con la pendiente PWM/(rad/s) que se ajusta en la propia grabación. En simulación, con la batería al 85 %, el final quedó a 1 cm por odometría (13 cm sin corrección). `--escala-pwm 1.1` sube todo el PWM grabado; `--sin-correccion` lo reproduce tal cual.
+   - `--modo trayectoria`: sigue el promedio con `V` (PI del firmware). Solo sirve si el PI arranca bien.
 
-Límites: la trayectoria está en el marco de la pose de inicio, así que la repetibilidad depende de colocar el robot igual (2° de rumbo ≈ 35 cm laterales a 10 m). Los errores de odometría proporcionales a la distancia (radio, `L_GEOM`) se cancelan porque se graba y se repite con el mismo modelo; el deslizamiento con tracción (distinto al de empujar) y la deriva que depende del tiempo no. Si se recalibra la odometría, ajustar de nuevo (`correr` avisa). Al terminar el robot queda detenido y desarmado al final de lo grabado: **no está enlazado con `robot.py`**, que asume la pose de inicio del croquis. `recorridos/` no se sube (cada Pi tiene sus pasadas); respaldar con `scp`. Probar sin robot: `python3 recorrido_manual.py --sim grabar --si` (empuje simulado), `ajustar`, `--sim correr`.
+Límites: todo está en el marco de la pose de inicio. Hay que marcar la posición y el rumbo con cinta, porque 2° de error son unos 35 cm laterales a 10 m. La corrección usa la odometría, así que no ve el deslizamiento. Los sensores se graban pero no se usan al repetir. Al terminar el robot queda detenido y desarmado: **no está enlazado con `robot.py`**. `recorridos/` no se sube (las pasadas quedan en la Pi); respaldar con `scp`. Sin robot: `python3 recorrido_manual.py --sim grabar` (teclado real) y `--sim correr`.
 
 ## Registro de datos
 

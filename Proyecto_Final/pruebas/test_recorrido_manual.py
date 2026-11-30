@@ -43,5 +43,32 @@ class Ajuste(unittest.TestCase):
         self.assertLess(math.hypot(x - 4.0, y - 1.0), 0.05)
 
 
+class Mando(unittest.TestCase):
+    class LocoFalso:
+        armado = True
+
+        def enviar(self, *a):
+            self.ultimo = a
+
+        def parar(self):
+            pass
+
+    def test_mezcla_mecanum(self):
+        m = R.Mando(self.LocoFalso())
+        m.potencia = 200
+        m.tecla("w")
+        self.assertEqual(m.pwm_ruedas(), [200, 200, 200, 200])
+        m.tecla("w")                                   # la misma tecla apaga
+        m.tecla("a")                                   # izquierda: FL y RR atras
+        self.assertEqual(m.pwm_ruedas(), [-200, 200, 200, -200])
+        m.tecla(" ")
+        m.tecla("q")                                   # giro antihorario: lado derecho adelante
+        self.assertEqual(m.pwm_ruedas(), [-200, 200, -200, 200])
+        m.tecla("w")                                   # curva: ninguna rueda pasa de la potencia
+        self.assertEqual(max(abs(p) for p in m.pwm_ruedas()), 200)
+        m.tecla("5")
+        self.assertEqual(m.potencia, R.POTENCIAS[4])
+
+
 if __name__ == "__main__":
     unittest.main()
