@@ -12,18 +12,15 @@ entre los dos conos de una puerta, y el cuadro del ArUco con su ID y distancia.
 Paginas:  /  (video + botones)   /video  (stream)   /mascara  (que pixeles cuenta como naranja)
           /foto  (una foto limpia para guardar)
 
-CALIBRAR EL COLOR DE LOS CONOS: uno por cada zona de luz (PERFILES), en el lugar real:
-    1. Elige el perfil de la zona (o escribe un nombre nuevo: "exterior", "aula", ...).
-    2. "Empezar de cero" y arrastra un recuadro sobre el CUERPO naranja de cada cono (no la base
-       rosada). Repite con un cono cerca, uno lejos, uno en sombra. La deteccion cambia al instante.
-    3. Mira "Mascara de color": cada cono blanco y SEPARADO del otro, el resto negro.
-    4. Revisa la linea de diagnostico: 2 conos, distancias razonables y "PUERTA". Si dice que la
-       separacion esta fuera de rango, revisa el alto de cono y la separacion real.
-    5. "Guardar en el perfil". robot.py cambia de perfil segun la puerta (config.PERFIL_POR_PUERTA).
-    CAMARA: el panel "Camara" ajusta exposicion, ganancia y brillo en vivo (v4l2-ctl) y se guardan
-    con el perfil. Con mucha luz (exterior): exposicion manual baja para que el naranja no se queme a
-    blanco. Con poca luz: subir exposicion o ganancia antes que abrir el rango de color.
-    Requiere v4l2-ctl en la Pi: sudo apt install v4l-utils.
+CALIBRAR (un perfil por zona de luz: robot.py usa "exterior" en P1-P3 y "aula" en P4, P5 y el ArUco):
+    1. Elige el perfil arriba, o escribe un nombre en "Nuevo perfil" y "Crear".
+    2. "1. Empezar de cero", arrastra un recuadro sobre el cuerpo naranja de un cono y "2. Auto":
+       pone la exposicion en manual, busca la que deja mas naranja sin quemar y calcula el color.
+       Si falta algun cono, arrastra otro recuadro sobre el (amplia el rango).
+    3. La linea amarilla debe decir "2 conos ... PUERTA". "3. Guardar en <perfil>".
+    El estado (guardado / CAMBIOS SIN GUARDAR) esta junto al selector de perfil.
+    Tambien se abre con robot.py corriendo (misma pagina, puerto 8080).
+    Requiere v4l2-ctl en la Pi para la camara: sudo apt install v4l-utils.
 
 DESDE LA LAPTOP SIN CABLE: conectarse a la misma red que la Pi (o a su hotspot Robot-MT9005),
     ssh fede@robo-pi-5.local   (o fede@192.168.50.1 en el hotspot)
@@ -49,57 +46,59 @@ import cv2
 
 import vision as V
 
-PAGINA = """<!doctype html><html><head><meta charset="utf-8"><title>Camara del robot</title>
-<style>body{background:#111;color:#ddd;font-family:sans-serif;text-align:center;margin:0;padding:12px}
-img{max-width:100%;border:1px solid #444;cursor:crosshair}a,button{color:#9cf;margin:5px;font-size:16px}
-button{background:#222;border:1px solid #555;padding:6px 12px;cursor:pointer}
-#estado{font-family:monospace;color:#9f9;margin:6px;font-size:13px}
-#diag{font-family:monospace;color:#ff6;margin:6px;font-size:15px}.fila{margin:6px}
-select,input{background:#222;color:#ddd;border:1px solid #555;font-size:15px;padding:3px}
-#caja{display:flex;justify-content:center;align-items:flex-start;gap:16px;flex-wrap:wrap}
-#panel{background:#1b1b1b;border:1px solid #444;padding:10px 14px;text-align:left;min-width:230px}
-#panel h4{margin:4px 0 8px;text-align:center}
-.f{margin:7px 0;font-size:14px}.f input{width:100%;margin:2px 0}
-.f b{float:right;color:#9f9;font-family:monospace}</style></head><body>
+PAGINA = r"""<!doctype html><html><head><meta charset="utf-8"><title>Camara del robot</title>
+<style>body{background:#111;color:#ddd;font-family:sans-serif;margin:0;padding:10px}
+h3{margin:4px 0;text-align:center}button{background:#222;color:#9cf;border:1px solid #555;padding:6px 12px;cursor:pointer;font-size:15px;margin:2px}
+button.p{background:#14385a;color:#fff;font-weight:bold}select,input{background:#222;color:#ddd;border:1px solid #555;font-size:15px;padding:3px}
+.caja{background:#1b1b1b;border:1px solid #444;padding:8px 12px;margin:6px auto;max-width:1150px}
+#diag{font-family:monospace;color:#ff6;font-size:15px;margin:6px 0}#msg{font-family:monospace;color:#9f9;font-size:13px}
+#aviso{font-family:monospace;color:#f88;font-size:13px}#cuerpo{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;align-items:flex-start}
+img{max-width:100%;border:1px solid #444;cursor:crosshair;display:block}.f{margin:6px 0;font-size:14px}.f input[type=range]{width:100%}
+.f b{float:right;color:#9f9;font-family:monospace}#lado{min-width:270px;max-width:330px}details{margin-top:6px}summary{cursor:pointer;color:#9cf}
+.paso{color:#aaa;font-size:13px}#est{font-weight:bold}</style></head><body>
 <h3>Camara del robot</h3>
-<div><button onclick="modo('video')">Video con detecciones</button>
-<button onclick="modo('mascara')">Mascara de color</button>
-<a href="/foto" download="foto_robot.jpg">Descargar foto</a></div>
-<div class="fila">Perfil de luz: <select id="perfil" onchange="usar()"></select>
-<input id="nuevo" placeholder="nombre nuevo (ej. exterior)" size="20">
+<div class="caja">Perfil de luz: <select id="perfil" onchange="usar()"></select> <span id="est"></span>
+&nbsp;&nbsp; Nuevo perfil: <input id="nuevo" size="12" placeholder="ej. exterior"><button onclick="crear()">Crear</button>
+<div class="paso">Un perfil por zona de luz. robot.py usa <b>exterior</b> en P1-P3 y <b>aula</b> en P4, P5 y el ArUco (config.PERFIL_POR_PUERTA).</div></div>
+<div class="caja"><b>Calibrar el perfil seleccionado:</b>
 <button onclick="llamar('/cero')">1. Empezar de cero</button>
-<button onclick="document.getElementById('diag').textContent='calibrando exposicion y color (unos segundos)...';llamar('/autocal');setTimeout(cargarCtrls,500)"><b>2. Auto (con el ultimo recuadro)</b></button>
-<button onclick="llamar('/deshacer')">Deshacer ultimo</button>
-<button onclick="llamar('/borrar')">Volver a lo guardado</button>
-<button onclick="guardar()"><b>Guardar en el perfil</b></button></div>
-<div class="fila">Alto del cono <input id="alto" size="5"> m &nbsp; Espacio libre entre conos <input id="sep" size="5"> m
-<button onclick="ajustes()">Aplicar</button></div>
-<div id="diag">...</div>
-<div id="estado">...</div>
-<div id="caja">
+<span class="paso">&rarr; arrastra un recuadro sobre el cuerpo naranja de un cono &rarr;</span>
+<button class="p" onclick="auto()">2. Auto (exposicion + color)</button>
+<span class="paso">&rarr; si falta un cono, arrastra otro recuadro sobre el &rarr;</span>
+<button class="p" id="bguardar" onclick="guardar()">3. Guardar</button>
+<button onclick="llamar('/deshacer')">Deshacer recuadro</button><button onclick="llamar('/borrar')">Descartar cambios</button>
+<div id="diag">...</div><div id="aviso"></div><div id="msg"></div></div>
+<div id="cuerpo"><div><div style="margin-bottom:4px"><button onclick="modo('video')">Video</button><button onclick="modo('mascara')">Mascara de color</button>
+<a href="/foto" download="foto_robot.jpg" style="color:#9cf">Descargar foto</a>
+<span class="paso">Mascara: cada cono blanco y separado, el resto negro.</span></div>
 <div style="position:relative;display:inline-block"><img id="v" src="/video" draggable="false"><div id="sel" style="position:absolute;border:2px dashed #0ff;display:none;pointer-events:none"></div></div>
-<div id="panel"><h4>Ajuste manual HSV</h4>
+<div class="paso">Verde: cono (distancia, rumbo) &middot; numero entre dos conos: separacion medida entre centros (verde = puerta posible) &middot; amarillo: puerta &middot; "?" celeste: mancha del color sin forma de cono &middot; magenta: ArUco</div></div>
+<div id="lado" class="caja"><b>Camara</b> <span class="paso">(se guarda con el perfil)</span><div id="ctrls">...</div>
+<details><summary>Mas controles de camara</summary><div id="ctrls2"></div></details>
+<button onclick="llamar('/auto');setTimeout(cargarCtrls,300)">Camara en automatico</button>
+<div class="paso">Sol: exposicion manual baja, el naranja no debe verse blanco. Poca luz: subir exposicion o ganancia.</div>
+<details><summary>Ajuste fino del color (HSV)</summary>
 <div class="f">H min <b id="vh0"></b><input type="range" id="h0" min="0" max="179"></div>
 <div class="f">H max <b id="vh1"></b><input type="range" id="h1" min="0" max="179"></div>
 <div class="f">S min <b id="vs0"></b><input type="range" id="s0" min="0" max="255"></div>
 <div class="f">S max <b id="vs1"></b><input type="range" id="s1" min="0" max="255"></div>
 <div class="f">V min <b id="vv0"></b><input type="range" id="v0" min="0" max="255"></div>
 <div class="f">V max <b id="vv1"></b><input type="range" id="v1" min="0" max="255"></div>
-<button onclick="guardar()">Guardar en el perfil</button>
-<div style="font-size:12px;color:#999">Si H min &gt; H max el rango cruza el rojo (ej. 170 a 10). Mira la &laquo;Mascara de color&raquo;: el cono blanco, todo lo demas negro.</div>
-</div>
-<div id="panel"><h4>Camara (se guarda con el perfil)</h4><div id="ctrls">...</div>
-<button onclick="llamar('/auto');setTimeout(cargarCtrls,300)">Todo automatico</button>
-<div style="font-size:12px;color:#999;max-width:230px">Mucha luz: exposicion manual baja (el naranja no debe verse blanco). Poca luz: subir exposicion o ganancia antes que abrir el rango de color.</div>
+<div class="paso">Si H min &gt; H max el rango cruza el rojo (ej. 170 a 10).</div></details>
+<details><summary>Conos</summary><div class="f">Alto del cono <input id="alto" size="5"> m</div>
+<div class="f">Espacio libre entre conos <input id="sep" size="5"> m</div><button onclick="ajustes()">Aplicar</button></details>
 </div></div>
-<p><b>Calibrar:</b> elige el perfil de esta zona &rarr; &laquo;Empezar de cero&raquo; &rarr; <b>arrastra un recuadro sobre el cuerpo naranja de un cono</b> (no la base) &rarr;
-<b>&laquo;2. Auto&raquo;</b> (ajusta la exposicion para que el naranja no salga quemado y calcula el color) &rarr; si hace falta, arrastra recuadros sobre otros conos (lejos, en sombra) para ampliar el rango
-&rarr; revisa la &laquo;Mascara&raquo; (conos blancos y separados) y la linea amarilla &rarr; &laquo;Guardar en el perfil&raquo;.<br>
-Verde: conos (distancia, rumbo) &middot; entre cada par, separacion medida (verde = cabe en una puerta, rojo = no) &middot; amarillo grueso: puerta &middot; magenta: ArUco</p>
 <script>
-function modo(m){document.getElementById('v').src='/'+m+'?'+Date.now();}
-function llamar(u){fetch(u).then(r=>r.json()).then(mostrar);}
-var img=document.getElementById('v'),sel=document.getElementById('sel'),p0=null;
+var PRINC=['auto_exposure','exposure_time_absolute','exposure_absolute','gain','brightness'];
+function $(i){return document.getElementById(i);}
+function modo(m){$('v').src='/'+m+'?'+Date.now();}
+function llamar(u){fetch(u).then(function(r){return r.json();}).then(mostrar);}
+function usar(){llamar('/perfil?nombre='+encodeURIComponent($('perfil').value));setTimeout(cargarCtrls,400);}
+function crear(){var n=$('nuevo').value.trim();if(!n)return;$('nuevo').value='';llamar('/nuevo?nombre='+encodeURIComponent(n));}
+function guardar(){fetch('/guardar').then(function(r){return r.json();}).then(mostrar);}
+function auto(){$('diag').textContent='calibrando exposicion y color (unos segundos)...';llamar('/autocal');setTimeout(cargarCtrls,600);}
+function ajustes(){llamar('/ajustes?alto='+$('alto').value+'&sep='+$('sep').value);}
+var img=$('v'),sel=$('sel'),p0=null;
 function pos(e){var r=img.getBoundingClientRect();
   return {x:Math.min(Math.max(e.clientX-r.left,0),r.width),y:Math.min(Math.max(e.clientY-r.top,0),r.height),w:r.width,h:r.height};}
 img.addEventListener('mousedown',function(e){e.preventDefault();p0=pos(e);});
@@ -109,44 +108,41 @@ window.addEventListener('mousemove',function(e){if(!p0)return;var p=pos(e);
 window.addEventListener('mouseup',function(e){if(!p0)return;var p=pos(e),a=p0;p0=null;sel.style.display='none';
   if(Math.abs(p.x-a.x)<6&&Math.abs(p.y-a.y)<6){llamar('/clic?x='+(p.x/p.w)+'&y='+(p.y/p.h));}
   else{llamar('/caja?x0='+(a.x/a.w)+'&y0='+(a.y/a.h)+'&x1='+(p.x/p.w)+'&y1='+(p.y/p.h));}});
-function guardar(){var n=document.getElementById('nuevo').value.trim();
-  fetch('/guardar?nombre='+encodeURIComponent(n||document.getElementById('perfil').value)).then(r=>r.json()).then(function(j){
-  document.getElementById('nuevo').value='';mostrar(j);alert(j.mensaje||'guardado');});}
-function usar(){llamar('/perfil?nombre='+encodeURIComponent(document.getElementById('perfil').value));}
-function ajustes(){llamar('/ajustes?alto='+document.getElementById('alto').value+'&sep='+document.getElementById('sep').value);}
-var perfilesVistos='';
-function cargarCtrls(){fetch('/controles').then(r=>r.json()).then(function(j){var d=document.getElementById('ctrls');d.innerHTML='';
-  if(j.error){d.textContent=j.error;return;}
-  Object.keys(j.controles).forEach(function(n){var c=j.controles[n],v=(n in j.perfil)?j.perfil[n]:c.value,div=document.createElement('div');div.className='f';
-    if(c.tipo=='menu'||c.tipo=='bool'){var op=c.tipo=='bool'?{0:'no',1:'si'}:c.opciones,h=n+(c.inactivo?' (inactivo)':'')+'<br><select onchange="ctrl(\\''+n+'\\',this.value)">';
-      Object.keys(op).forEach(function(k){h+='<option value="'+k+'"'+(k==v?' selected':'')+'>'+op[k]+'</option>';});div.innerHTML=h+'</select>';}
-    else{div.innerHTML=n+(c.inactivo?' (inactivo: poner exposicion manual)':'')+' <b id="c_'+n+'">'+v+'</b><input type="range" min="'+c.min+'" max="'+c.max+'" step="'+(c.step||1)+'" value="'+v+'"'+
-      ' oninput="document.getElementById(\\'c_'+n+'\\').textContent=this.value" onchange="ctrl(\\''+n+'\\',this.value)">';}
-    d.appendChild(div);});});}
-function ctrl(n,v){fetch('/control?nombre='+n+'&valor='+v).then(r=>r.json()).then(function(j){mostrar(j);setTimeout(cargarCtrls,200);});}
-cargarCtrls();
 var ids=['h0','h1','s0','s1','v0','v1'],arrastrando=false,t0=null;
-ids.forEach(function(i){var e=document.getElementById(i);
+ids.forEach(function(i){var e=$(i);
   e.addEventListener('input',function(){arrastrando=true;etiquetas();clearTimeout(t0);t0=setTimeout(enviar,60);});
   e.addEventListener('change',function(){enviar();arrastrando=false;});});
-function etiquetas(){ids.forEach(function(i){document.getElementById('v'+i).textContent=document.getElementById(i).value;});}
-function enviar(){var q=ids.map(function(i){return i+'='+document.getElementById(i).value;}).join('&');
-  fetch('/hsv?'+q).then(r=>r.json()).then(function(j){mostrar(j,true);});}
+function etiquetas(){ids.forEach(function(i){$('v'+i).textContent=$(i).value;});}
+function enviar(){var q=ids.map(function(i){return i+'='+$(i).value;}).join('&');
+  fetch('/hsv?'+q).then(function(r){return r.json();}).then(function(j){mostrar(j,true);});}
+var vistos='';
 function mostrar(j,noSliders){
   if(!arrastrando&&!noSliders){var a=j.hsv_min,b=j.hsv_max,v=[a[0],b[0],a[1],b[1],a[2],b[2]];
-    ids.forEach(function(i,k){document.getElementById(i).value=v[k];});etiquetas();}
-  var sp=document.getElementById('perfil'),lista=j.perfiles.join(',')+'|'+j.perfil;
-  if(lista!=perfilesVistos){perfilesVistos=lista;sp.innerHTML='';j.perfiles.forEach(function(n){
-    var o=document.createElement('option');o.value=o.textContent=n;if(n==j.perfil)o.selected=true;sp.appendChild(o);});}
-  var a=document.getElementById('alto'),s=document.getElementById('sep');
-  if(document.activeElement!==a)a.value=j.alto_cono;if(document.activeElement!==s)s.value=j.separacion;
-  document.getElementById('diag').textContent=j.diagnostico;
-  document.getElementById('estado').textContent=
-  'perfil '+j.perfil+(j.sin_guardar?' (SIN GUARDAR)':'')+'  |  HSV min '+JSON.stringify(j.hsv_min)+'  max '+JSON.stringify(j.hsv_max)+
-  '  |  manchas sin forma de cono '+j.manchas+'  |  selecciones '+j.selecciones+(j.mensaje?'  |  '+j.mensaje:'');}
-setInterval(function(){fetch('/estado').then(r=>r.json()).then(mostrar);},1000);
-</script>
-</body></html>"""
+    ids.forEach(function(i,k){$(i).value=v[k];});etiquetas();}
+  var lista=j.perfiles.join(',')+'|'+j.perfil;
+  if(lista!=vistos){vistos=lista;var sp=$('perfil');sp.innerHTML='';j.perfiles.forEach(function(n){
+    var o=document.createElement('option');o.value=n;o.textContent=n+(j.guardados.indexOf(n)<0?' (nuevo, sin guardar)':'');
+    if(n==j.perfil)o.selected=true;sp.appendChild(o);});}
+  $('est').textContent=j.sin_guardar?'CAMBIOS SIN GUARDAR':'guardado';$('est').style.color=j.sin_guardar?'#f88':'#9f9';
+  $('bguardar').textContent='3. Guardar en "'+j.perfil+'"';
+  if(document.activeElement!==$('alto'))$('alto').value=j.alto_cono;if(document.activeElement!==$('sep'))$('sep').value=j.separacion;
+  $('diag').textContent=j.diagnostico;$('aviso').textContent=j.avisos;
+  $('msg').textContent='HSV '+JSON.stringify(j.hsv_min)+' a '+JSON.stringify(j.hsv_max)+'  |  manchas sin forma de cono: '+j.manchas+(j.mensaje?'  |  '+j.mensaje:'');}
+function control(n,c,v){var div=document.createElement('div');div.className='f';var t=n.replace(/_/g,' ');
+  if(c.tipo=='menu'||c.tipo=='bool'){var op=c.tipo=='bool'?{0:'no',1:'si'}:c.opciones,s=document.createElement('select');
+    Object.keys(op).forEach(function(k){var o=document.createElement('option');o.value=k;o.textContent=op[k];if(k==v)o.selected=true;s.appendChild(o);});
+    s.onchange=function(){ctrl(n,s.value);};div.textContent=t+' ';div.appendChild(s);}
+  else{var r=document.createElement('input'),b=document.createElement('b');r.type='range';r.min=c.min;r.max=c.max;r.step=c.step||1;r.value=v;b.textContent=v;
+    r.oninput=function(){b.textContent=r.value;};r.onchange=function(){ctrl(n,r.value);};
+    div.textContent=t+(c.inactivo?' (inactivo: exposicion automatica activa)':'');div.appendChild(b);div.appendChild(r);}
+  return div;}
+function cargarCtrls(){fetch('/controles').then(function(r){return r.json();}).then(function(j){$('ctrls').innerHTML='';$('ctrls2').innerHTML='';
+  if(j.error){$('ctrls').textContent=j.error;return;}
+  Object.keys(j.controles).forEach(function(n){var c=j.controles[n],v=(n in j.perfil)?j.perfil[n]:c.value;
+    (PRINC.indexOf(n)>=0?$('ctrls'):$('ctrls2')).appendChild(control(n,c,v));});});}
+function ctrl(n,v){fetch('/control?nombre='+n+'&valor='+v).then(function(r){return r.json();}).then(function(j){mostrar(j);setTimeout(cargarCtrls,200);});}
+cargarCtrls();setInterval(function(){fetch('/estado').then(function(r){return r.json();}).then(mostrar);},1000);
+</script></body></html>"""
 
 
 def componer(cuadro, resultado, fps, extra=""):
@@ -284,16 +280,21 @@ class Servidor:
     def estado(self):
         r = self.v.resultado
         cfg = self.v.cfg
-        msg = self.mensaje
+        avisos = []
         if cfg["hsv_min"][1] < 60:
-            msg = (msg + "  |  " if msg else "") + "OJO: S min < 60 acepta blancos y grises (reflejos, paredes): baja la exposicion"
+            avisos.append("S min < 60 acepta blancos y grises (reflejos, paredes): baja la exposicion")
         if rango_incluye_rosado(cfg["hsv_min"], cfg["hsv_max"]):
-            msg = (msg + "  |  " if msg else "") + "OJO: el rango incluye rosado/magenta (la base de los conos puede unirlos)"
+            avisos.append("el rango incluye rosado/magenta (la base de los conos puede unirlos)")
+        if cfg["hsv_min"][2] >= 220:
+            avisos.append("V min >= 220: solo pasa lo mas brillante del cono; usa Auto para bajar la exposicion")
         guardado = cfg["perfiles"].get(cfg["perfil"], {})
         return {"hsv_min": cfg["hsv_min"], "hsv_max": cfg["hsv_max"], "clics": len(self.muestras), "selecciones": len(self.pila),
-                "conos": len(r["conos"]), "puerta": bool(r["puerta"]), "mensaje": msg,
-                "perfil": cfg["perfil"], "perfiles": sorted(cfg["perfiles"]),
-                "sin_guardar": guardado.get("hsv_min") != cfg["hsv_min"] or guardado.get("hsv_max") != cfg["hsv_max"],
+                "conos": len(r["conos"]), "puerta": bool(r["puerta"]), "mensaje": self.mensaje,
+                "avisos": ("OJO: " + " | ".join(avisos)) if avisos else "",
+                "perfil": cfg["perfil"], "perfiles": sorted(set(cfg["perfiles"]) | {cfg["perfil"]}),
+                "guardados": sorted(cfg["perfiles"]),
+                "sin_guardar": (guardado.get("hsv_min") != cfg["hsv_min"] or guardado.get("hsv_max") != cfg["hsv_max"]
+                                or guardado.get("controles", {}) != cfg.get("controles", {})),
                 "alto_cono": cfg["alto_cono_m"], "separacion": round(V.config.CONO_SEPARACION_M - V.config.CONO_BASE_M, 3),
                 "manchas": len(r.get("manchas", [])),
                 "diagnostico": diagnostico(r["conos"], r["puerta"], cfg)}
@@ -328,6 +329,16 @@ class Servidor:
             self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = [0, 255, 255], [0, 255, 255]   # no detecta nada
             self.manual = True
         self.mensaje = "rango vacio: arrastra un recuadro sobre el cuerpo naranja de cada cono"
+        return self.estado()
+
+    def nuevo(self, nombre):
+        """Perfil nuevo con el rango y la camara actuales; queda sin guardar hasta "Guardar"."""
+        nombre = "".join(ch for ch in nombre.strip() if ch.isalnum() or ch in "_-")[:30]
+        if not nombre:
+            self.mensaje = "nombre vacio"
+        else:
+            self.v.cfg["perfil"] = nombre
+            self.mensaje = "perfil '%s' creado: calibra y pulsa Guardar" % nombre
         return self.estado()
 
     def usar(self, nombre):
@@ -539,9 +550,11 @@ class Servidor:
                     elif ruta in ("/video", "/mascara"):
                         self._stream(ruta[1:])
                     elif ruta in ("/estado", "/clic", "/borrar", "/guardar", "/hsv", "/caja", "/deshacer",
-                                  "/cero", "/perfil", "/ajustes", "/controles", "/control", "/auto", "/autocal"):
+                                  "/cero", "/perfil", "/ajustes", "/controles", "/control", "/auto", "/autocal", "/nuevo"):
                         q = parse_qs(urlparse(self.path).query)
-                        if ruta == "/autocal":
+                        if ruta == "/nuevo":
+                            est = srv.nuevo(q.get("nombre", [""])[0])
+                        elif ruta == "/autocal":
                             est = srv.autocalibrar()
                         elif ruta == "/controles":
                             est = srv.controles()

@@ -56,6 +56,7 @@ CAMARA_PROCESAR_HZ = 15       # no subir: a 30 fps la exposicion maxima baja a 3
 CAMARA_FOV_H_DEG = 60.0       # [MEDIR] calibrar.py camara (objeto de ancho conocido)
 CONO_ALTO_M = 0.23            # definitivo (30 nov): alto 23 cm, base 13.5 cm, punta 2.5 cm
 CONO_BASE_M = 0.135           # diametro de la base del cono
+CONO_PUNTA_M = 0.025          # diametro de la punta cortada
 CONO_LIBRE_M = 0.50           # definitivo: 50 cm LIBRES entre las bases
 CONO_SEPARACION_M = CONO_LIBRE_M + CONO_BASE_M   # 0.635 m entre centros
 CONO_SEPARACION_TOL_M = 0.25  # amplio a proposito (0.39-0.89 m): importa pasar entre ellos, no la medida exacta

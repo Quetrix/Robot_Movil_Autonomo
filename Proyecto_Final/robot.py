@@ -4,6 +4,10 @@
     python3 robot.py                 # busca los dos ESP32 y la camara, espera el boton
     python3 robot.py --sin-camara    # solo odometria + falda (pruebas de pasillo)
     python3 robot.py --sim           # todo simulado en la PC, sin robot (ver sim.py)
+    python3 robot.py --sin-visor     # sin la pagina de la camara
+
+VISOR: mientras corre, http://<IP de la Pi>:8080 muestra la camara con las detecciones y el estado
+de la navegacion (el mismo de ver_camara.py: se puede recalibrar un perfil en vivo y guardarlo).
 
 Cada corrida queda grabada en registros/<fecha_hora>/ (ver registro.py).
 Ctrl+C detiene el robot (X) y cierra los registros.
@@ -11,6 +15,7 @@ Ctrl+C detiene el robot (X) y cierra los registros.
 import argparse
 import math
 import signal
+import threading
 import time
 
 import config
@@ -58,6 +63,8 @@ def main():
     p.add_argument("--camara", default=None, help="indice o ruta de la camara")
     p.add_argument("--sin-registro", action="store_true")
     p.add_argument("--max-s", type=float, default=0, help="terminar despues de este tiempo (pruebas)")
+    p.add_argument("--sin-visor", action="store_true", help="no abrir la pagina de la camara")
+    p.add_argument("--puerto", type=int, default=8080, help="puerto de la pagina de la camara")
     args = p.parse_args()
 
     reg = Registro(activo=not args.sin_registro)
@@ -65,6 +72,18 @@ def main():
         reg.evento("Registro en " + reg.carpeta)
     odom, falda, loco, perc, vision = construir(args, reg)
     nav = Navegador(loco, perc, vision, odom, falda, reg)
+    srv = httpd = None
+    if vision is not None and not args.sim and not args.sin_visor:
+        try:
+            from http.server import ThreadingHTTPServer
+            import ver_camara
+            srv = ver_camara.Servidor(vision, 8)
+            httpd = ThreadingHTTPServer(("0.0.0.0", args.puerto), srv.manejador())
+            httpd.daemon_threads = True
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            print("Visor: " + "  ".join("http://%s:%d" % (ip, args.puerto) for ip in ver_camara.direcciones()), flush=True)
+        except OSError as e:
+            reg.evento("Visor no disponible (%s): sigue sin visor" % e)
 
     corriendo = [True]
     signal.signal(signal.SIGINT, lambda *_: corriendo.__setitem__(0, False))
@@ -79,6 +98,10 @@ def main():
             n += 1
             if n % 2 == 0:
                 reg.nav(nav.fila())
+            if srv is not None:
+                pm = odom.pose_mundo()
+                srv.extra = "%s  obj %d  pose %.2f %.2f %.0f  perfil %s" % (
+                    nav.estado, nav.i, pm[0], pm[1], math.degrees(pm[2]), vision.cfg.get("perfil", ""))
             if t0 - t_estado >= 1.0:
                 t_estado = t0
                 pm = odom.pose_mundo()
@@ -93,6 +116,8 @@ def main():
     finally:
         loco.parar()
         perc.enviar("F", 0)
+        if httpd:
+            httpd.shutdown()
         reg.evento("Fin. Estado %s, objetivo %d. Enlaces: loco %s perc %s" % (
             nav.estado, nav.i, loco.stats, perc.stats))
         reg.cerrar()

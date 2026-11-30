@@ -256,6 +256,30 @@ def _corte_dos_puntas(mascara, x, y, w, h):
     return x + int(sorted(cortes)[len(cortes) // 2])
 
 
+CONO_PENDIENTE = (config.CONO_BASE_M - config.CONO_PUNTA_M) / config.CONO_ALTO_M   # ~0.48: ancho/alto
+
+
+def _inclinacion(mascara, x, y, w, h):
+    """Ajuste lineal del ancho de la mancha por fila: ancho = a + b * fila. Un cono se abre hacia
+    abajo con b ~ CONO_PENDIENTE a cualquier distancia (la proporcion no depende de la escala), asi
+    que sirve para reconocer un cono aunque solo se vea una parte. (b, r2, ancho en la fila de arriba)."""
+    anchos = np.count_nonzero(mascara[y:y + h, x:x + w], axis=1).astype(float)
+    filas = np.arange(h, dtype=float)
+    k0, k1 = int(0.1 * h), max(int(0.9 * h), int(0.1 * h) + 3)
+    fy, fw = filas[k0:k1], anchos[k0:k1]
+    if len(fy) < 4 or fw.max() <= 0:
+        return 0.0, 0.0, 0.0
+    b, a = np.polyfit(fy, fw, 1)
+    res = fw - (a + b * fy)
+    tot = ((fw - fw.mean()) ** 2).sum()
+    r2 = 1.0 - (res ** 2).sum() / tot if tot > 0 else 0.0
+    return float(b), float(r2), float(a)
+
+
+def _parece_cono_por_inclinacion(b, r2, h):
+    return h >= 12 and 0.5 * CONO_PENDIENTE <= b <= 2.0 * CONO_PENDIENTE and r2 >= 0.85
+
+
 def detectar_conos(bgr, cfg, manchas=None):
     """(conos, mascara). Cada cono: x, y, w, h (caja en pixeles), cortado (bool, arriba/abajo),
     lado (bool, cortado por el borde izquierdo o derecho: forma relajada).
@@ -298,24 +322,26 @@ def detectar_conos(bgr, cfg, manchas=None):
             continue
         lado = x <= 1 or x + w >= ancho_img - 1
         mancha = {"x": x, "y": y, "w": w, "h": h}
-        if h < 8 or not (0.7 <= h / w <= (8.0 if lado else 3.5)):
-            if manchas is not None:
-                manchas.append(mancha)
-            continue
         silueta = np.zeros((h, w), np.uint8)
         cv2.fillConvexPoly(silueta, envolvente - (x, y), 255)
+        propia = mascara[y:y + h, x:x + w] & silueta
+        b, r2, a = _inclinacion(propia, 0, 0, w, h)
+        por_inclinacion = not lado and _parece_cono_por_inclinacion(b, r2, h)
         anchos = np.count_nonzero(silueta, axis=1)
         cuarto = max(1, h // 4)
-        if anchos[:cuarto].mean() > (0.8 if lado else 0.6) * anchos[-cuarto:].mean():   # punta angosta, base ancha
+        relleno = cv2.countNonZero(propia) / max(1, cv2.countNonZero(silueta))
+        clasico = (h >= 8 and 0.7 <= h / w <= (8.0 if lado else 3.5)
+                   and anchos[:cuarto].mean() <= (0.8 if lado else 0.6) * anchos[-cuarto:].mean()   # punta angosta
+                   and relleno >= 0.45)
+        # Forma clasica (cono entero) O lados con la inclinacion de un cono (sirve con conos
+        # parciales: cortados por el borde de la imagen, tapados o con un brillo que se come un pedazo).
+        if not (clasico or (por_inclinacion and relleno >= 0.45)):
             if manchas is not None:
                 manchas.append(mancha)
             continue
-        relleno = cv2.countNonZero(mascara[y:y + h, x:x + w] & silueta) / max(1, cv2.countNonZero(silueta))
-        if relleno < 0.45:
-            if manchas is not None:
-                manchas.append(mancha)
-            continue
-        conos.append({"x": x, "y": y, "w": w, "h": h, "cortado": y <= 1 or y + h >= alto_img - 1, "lado": lado})
+        conos.append({"x": x, "y": y, "w": w, "h": h, "cortado": y <= 1 or y + h >= alto_img - 1, "lado": lado,
+                      "pendiente": round(b, 3), "ancho_punta": a,
+                      "por_inclinacion": not clasico})
     conos.sort(key=lambda c: -c["h"])
     return conos, mascara
 
@@ -377,6 +403,17 @@ def ubicar_conos(conos, modelo, alto_cono):
         base = None
         if not (punta_visible and base_visible) and base_visible:
             base = modelo.al_piso(u, c["y"] + c["h"])
+        if base is None and punta_visible and not base_visible and c.get("ancho_punta", 0) >= 6:
+            # Cono cortado abajo (muy cerca): su alto en la imagen no sirve. El ajuste de los lados
+            # extrapolado a la punta da el ancho de la punta (CONO_PUNTA_M) en pixeles: d = D * f / ancho.
+            d = config.CONO_PUNTA_M * modelo.f / c["ancho_punta"]
+            if 0.2 <= d <= 2.0:
+                ang = modelo.rumbo(u, c["y"])         # la punta esta sobre el eje del cono
+                c["xr"], c["yr"] = modelo.x0 + d * math.cos(ang), modelo.y0 + d * math.sin(ang)
+                c["metodo"] = "inclinacion"
+                c["dist"] = math.hypot(c["xr"], c["yr"])
+                c["rumbo"] = math.atan2(c["yr"], c["xr"])
+                continue
         if base is not None:
             ang = math.atan2(base[1] - modelo.y0, base[0] - modelo.x0)
             base = (base[0] + 0.0675 * math.cos(ang), base[1] + 0.0675 * math.sin(ang))  # centro (base de 13.5 cm)
