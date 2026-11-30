@@ -95,7 +95,7 @@ RADIO_PUERTA_CROQUIS = 2.5    # una puerta vista se acepta si esta a menos de es
 OBSTACULOS_DESDE_PUERTA = None
 # Perfil de color (config_conos.json, se calibran en ver_camara.py) que se usa al buscar cada puerta.
 # Si un perfil no existe se sigue con el que este activo.
-PERFIL_POR_PUERTA = {"P1": "exterior", "P2": "exterior", "P3": "exterior", "P4": "aula", "P5": "aula",
+PERFIL_POR_PUERTA = {"P1": "afuera", "P2": "afuera", "P3": "afuera", "P4": "aula", "P5": "aula",
                      "FIN": "aula"}
 D_ESTACIONAR = 0.25           # [AJUSTAR] distancia final al marcador
 TOL_FINAL_POS = 0.03
