@@ -99,8 +99,8 @@ def correr(puertas, segundos=150, **kw):
     odom_obj = odom
     reg = SimpleNamespace(evento=lambda *a: None)
     args = CP.argparse.Namespace(
-        separacion=0.5, alcance=3.5, vel=0.20, v_cruce=0.18, w_busqueda=2.0, k_pos=1.5, k_rumbo=2.0,
-        d_aprox=0.45, d_salida=0.35, tol_pos=0.06, tol_rumbo=8.0, barrido=100.0, mirar_s=1.0, confirmar=2, asentar_s=0.4, latencia=0.05, w_medir=30.0,
+        separacion=0.5, alcance=4.5, vel=0.30, v_cruce=0.28, w_busqueda=2.0, k_pos=2.0, k_rumbo=2.0,
+        d_aprox=0.45, d_salida=0.35, tol_pos=0.10, tol_rumbo=12.0, barrido=100.0, mirar_s=0.4, d_directa=1.2, confirmar=2, asentar_s=0.25, latencia=0.05, w_medir=30.0,
         perdido_s=4.0, d_ciego=0.8, radio_cruzada=0.4, alinear_s=25.0, cruzar_s=10.0, sin_avance_s=15.0)
     cz = CP.Cruzador(loco, perc, vision, odom_obj, reg, args)
     cz.verboso = False
@@ -132,6 +132,13 @@ class TestCruzarPuertas(unittest.TestCase):
         for par in m.puertas:
             self.assertTrue(m.cruzo(par))
         self.assertGreater(m.min_dist_cono, 0.16)        # 0.10 medio robot + 0.0575 radio de la base
+
+    def test_siguiente_puerta_a_la_derecha(self):
+        # como en la pista: tras cruzar, la siguiente pareja queda a 90 grados a la derecha
+        cz, m = correr([(1.2, 0.0, 0), (2.4, -1.6, -90)])
+        self.assertEqual(len(cz.cruzadas), 2)
+        self.assertTrue(all(m.cruzo(p) for p in m.puertas))
+        self.assertGreater(m.min_dist_cono, 0.16)
 
     def test_puerta_a_un_lado(self):
         cz, m = correr([(0.3, 1.3, 90)])                  # a la izquierda: la encuentra al barrer

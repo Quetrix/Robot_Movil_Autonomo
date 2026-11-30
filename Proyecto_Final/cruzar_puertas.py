@@ -22,9 +22,14 @@ ESTADOS
   ESPERA --boton--> BUSCAR --puerta vista (3 cuadros)--> ALINEAR --en el punto--> CRUZAR
                       ^                                                              |
                       +------------------- cruzo (35 cm despues del centro) <--------+
-  BUSCAR: quieto --mirar-s mirando al frente; luego gira (115 grados/s) hasta +--barrido grados
-          (izquierda, derecha) y vuelve al frente. Al ver algo se detiene y confirma la puerta quieto
-          (girando rapido la imagen no sirve para ubicarla). Si no ve una puerta NUEVA: TERMINADO.
+  BUSCAR: mira al frente --mirar-s; si ahi hay una puerta a menos de --d-directa va directo. Si no,
+          barre (115 grados/s) hasta +--barrido (izquierda, derecha; 100 cubre puertas a 90 grados) y
+          vuelve al frente. Cada puerta nueva: se detiene, vuelve a mirarla y la confirma quieto
+          (girando rapido la imagen no sirve para ubicarla). Al final va a la MAS CERCANA de las
+          vistas: en una secuencia, la siguiente es la mas cercana, no la primera que aparece.
+          Si no vio ninguna puerta nueva: TERMINADO.
+  --latencia: retardo de la camara. Si la imagen llega mas de ~0.2 s tarde respecto de lo que se
+          compensa, al girar se pierde la puerta y se detiene antes de tiempo: subirlo.
   ALINEAR: va al punto a --d-aprox antes del centro, sobre la normal de la puerta, mirando al centro.
           La puerta se guarda en el marco odom: si los conos salen del cuadro se sigue con odometria.
   CRUZAR: avanza por la normal corrigiendo el desvio lateral hasta --d-salida despues del centro.
@@ -72,6 +77,7 @@ class Cruzador:
         self.fase = 0
         self.metas_giro = []
         self.pausa, self.sin_pausa_hasta = None, 0.0
+        self.candidatas = []
         # vigilancia de avance
         self._avance = (0.0, 0.0)
         self._poses = collections.deque(maxlen=60)          # (t, pose odom) de los ultimos ~3 s
@@ -125,7 +131,8 @@ class Cruzador:
         peso = 0.3 if dist > 1.5 else 0.7
         u = envolver(pose[2] + rumbo_linea + peso * saturar(envolver(rumbo - rumbo_linea), math.radians(60)))
         conos = [a_global(pose, k) for k in pares]
-        return {"c": c, "u": u, "conos": conos, "t": r["t"], "dist": dist, "girando": girando}, True
+        return {"c": c, "u": u, "conos": conos, "t": r["t"], "dist": dist, "girando": girando,
+                "yaw_hacia": envolver(pose[2] + rumbo_linea)}, True
 
     def _actualizar_memoria(self, vista):
         """Funde una observacion con la puerta guardada (si es la misma)."""
@@ -156,6 +163,7 @@ class Cruzador:
         b = math.radians(self.a.barrido)
         self.metas_giro = [b, -b, 0.0]
         self.pausa, self.sin_pausa_hasta = None, 0.0
+        self.candidatas = []
         self.cambiar("BUSCAR", motivo)
 
     # ------------------------------------------------------------ un paso (20 Hz)
@@ -190,12 +198,48 @@ class Cruzador:
 
     # ------------------------------------------------------------ estados
     def _buscar(self, ahora, pose, vista, hubo):
-        # Girando rapido la imagen llega con retardo: al ver algo se detiene y confirma quieto.
+        """Barre completo (frente, izquierda, derecha) anotando cada puerta confirmada y al final va a
+        la MAS CERCANA: en una secuencia de puertas la siguiente es la mas cercana, no la primera que
+        aparece. Si mirando al frente ya hay una a menos de --d-directa, va sin barrer."""
+        # girando, la posicion puede estar corrida varios decimetros: se compara con mas holgura
+        radio = 0.8 if vista is not None and vista["girando"] else 0.4
+        conocida = vista is not None and any(math.dist(vista["c"], k["c"]) < radio for k in self.candidatas)
+        if conocida:                                        # ya anotada: solo se refina (si esta quieto)
+            if not vista["girando"]:
+                k = min(self.candidatas, key=lambda k: math.dist(vista["c"], k["c"]))
+                q, self.puerta = self.puerta, k
+                self._actualizar_memoria(vista)
+                self.puerta = q
+            vista = None
+        # Al ver una nueva se detiene; como al frenar se pasa de largo, vuelve a mirar hacia donde
+        # la vio y confirma quieto (girando rapido la imagen no sirve para ubicarla).
         if self.pausa is None and vista is not None and ahora >= self.sin_pausa_hasta:
-            self.pausa, self.vistos, self.puerta = ahora, 0, None
+            self.pausa, self.vistos, self.puerta, self.pfase = ahora, 0, None, "frenar"
+            self.yaw_visto = vista["yaw_hacia"]
+        elif (self.pausa is not None and vista is not None and not vista["girando"]
+              and (self.puerta is None or math.dist(vista["c"], self.puerta["c"]) > 0.4)
+              and abs(envolver(vista["yaw_hacia"] - self.yaw_visto)) > math.radians(12)):
+            self.yaw_visto, self.pfase, self.pausa = vista["yaw_hacia"], "volver", ahora   # otra puerta
+            self.t_visto0, self._err_prev = ahora, None
         if self.pausa is not None:
-            if ahora - self.pausa < self.a.asentar_s:          # dejar que se detenga
-                self.nota = "viendo algo: me detengo"
+            # 1) frenar quieto; 2) si al frenar se paso, volver hacia donde la vio (con el piso de giro
+            # no se puede afinar: basta con pasar por ese rumbo); 3) quieto otra vez y confirmar.
+            if self.pfase == "frenar":
+                if ahora - self.pausa < self.a.asentar_s:
+                    self.nota = "viendo algo: me detengo"
+                    return
+                self.pfase, self.t_visto0, self._err_prev = "volver", ahora, None
+            if self.pfase == "volver":
+                err = envolver(self.yaw_visto - pose[2])
+                paso = self._err_prev is not None and err * self._err_prev < 0
+                self._err_prev = err
+                if abs(err) > math.radians(12) and not paso and ahora - self.t_visto0 < 2.0:
+                    self.cmd = (0.0, 0.0, saturar(self.a.k_rumbo * err, config.W_MAX))
+                    self.nota = "volviendo a mirar la puerta"
+                    return
+                self.pfase, self.pausa = "confirmar", ahora
+            if ahora - self.pausa < self.a.asentar_s:
+                self.nota = "confirmando puerta"
                 return
             if ahora - self.pausa > self.a.asentar_s + 1.5:     # quieto y no se confirma: seguir
                 self.pausa, self.sin_pausa_hasta = None, ahora + 1.0
@@ -204,19 +248,27 @@ class Cruzador:
             vista = None
         if vista is not None:
             self.vistos += 1
-            self.puerta = vista if self.puerta is None or math.dist(vista["c"], self.puerta["c"]) > 0.4 else self.puerta
-            if self.puerta is not vista:
+            if self.puerta is None or math.dist(vista["c"], self.puerta["c"]) > 0.4:
+                self.puerta = dict(vista)
+            else:
                 self._actualizar_memoria(vista)
-        elif hubo:
-            self.vistos, self.puerta = 0, None
+        elif hubo and self.pausa is not None:
+            self.vistos = 0
         if self.vistos >= self.a.confirmar:
+            self.candidatas.append(self.puerta)
             x, y = a_local(pose, self.puerta["c"])
-            return self.cambiar("ALINEAR", "puerta %d a %.2f m, %+.0f grados" % (
-                len(self.cruzadas) + 1, math.hypot(x, y), math.degrees(math.atan2(y, x))))
+            self.reg.evento("Puerta candidata a %.2f m, %+.0f grados" % (math.hypot(x, y), math.degrees(math.atan2(y, x))))
+            if self.verboso:
+                print("  puerta vista a %.2f m, %+.0f grados" % (math.hypot(x, y), math.degrees(math.atan2(y, x))), flush=True)
+            self.puerta, self.vistos, self.pausa = None, 0, None
+            if self.fase == 0 and math.hypot(x, y) < self.a.d_directa:
+                return self._ir_a_la_mas_cercana(pose)
         if ahora - self.t_estado < self.a.mirar_s or self.pausa is not None:
             self.nota = "mirando al frente" if self.pausa is None else "confirmando puerta"
             return
         if self.fase >= len(self.metas_giro):
+            if self.candidatas:
+                return self._ir_a_la_mas_cercana(pose)
             if self.cruzadas:
                 return self.cambiar("TERMINADO", "sin puertas nuevas: cruce %d" % len(self.cruzadas))
             return self.cambiar("TERMINADO", "no veo ninguna puerta (revisar color y separacion en el visor)")
@@ -226,7 +278,14 @@ class Cruzador:
             self.fase += 1
             return
         self.cmd = (0.0, 0.0, math.copysign(self.a.w_busqueda, err))
-        self.nota = "buscando %s" % ("izquierda" if self.fase == 0 else "derecha" if self.fase == 1 else "al frente")
+        self.nota = "buscando %s (%d vistas)" % ("izquierda" if self.fase == 0 else "derecha" if self.fase == 1 else "al frente", len(self.candidatas))
+
+    def _ir_a_la_mas_cercana(self, pose):
+        self.puerta = min(self.candidatas, key=lambda k: math.dist(k["c"], pose[:2]))
+        self.puerta["t"] = self._t_vis                       # recien confirmada: no cuenta como perdida
+        x, y = a_local(pose, self.puerta["c"])
+        return self.cambiar("ALINEAR", "puerta %d a %.2f m, %+.0f grados (de %d vistas)" % (
+            len(self.cruzadas) + 1, math.hypot(x, y), math.degrees(math.atan2(y, x)), len(self.candidatas)))
 
     def _alinear(self, ahora, pose, vista, hubo):
         self._actualizar_memoria(vista)
@@ -266,7 +325,7 @@ class Cruzador:
         if ahora - self.t_estado > self.a.cruzar_s:
             self.cruzadas.append(q["c"])
             return self._a_buscar("(%.0f s cruzando)" % self.a.cruzar_s, pose)
-        v_lat = saturar(-self.a.k_pos * lateral, 0.10)
+        v_lat = saturar(-self.a.k_pos * lateral, 0.15)
         rel = envolver(q["u"] - pose[2])           # direccion de cruce vista desde el robot
         c, s = math.cos(rel), math.sin(rel)
         vx = c * self.a.v_cruce - s * v_lat
@@ -290,23 +349,24 @@ def main():
                    help="distancia entre centros de los conos de una puerta, m (%.2f)" % config.CONO_SEPARACION_M)
     g.add_argument("--alto-cono", type=float, default=None,
                    help="alto del cono, m (por defecto el de config_conos.json; practica: 0.185)")
-    g.add_argument("--alcance", type=float, default=3.5, help="ignora puertas mas lejos de esto, m")
+    g.add_argument("--alcance", type=float, default=4.5, help="ignora puertas mas lejos de esto, m")
     g = p.add_argument_group("movimiento")
-    g.add_argument("--vel", type=float, default=0.20, help="velocidad maxima al alinear, m/s")
-    g.add_argument("--v-cruce", type=float, default=0.18, help="velocidad al cruzar, m/s")
+    g.add_argument("--vel", type=float, default=0.30, help="velocidad maxima al alinear, m/s (0.30 = ~94 RPM)")
+    g.add_argument("--v-cruce", type=float, default=0.28, help="velocidad al cruzar, m/s")
     g.add_argument("--w-busqueda", type=float, default=2.0, help="giro buscando, rad/s (2.0 = 115 grados/s, ~94 RPM)")
-    g.add_argument("--k-pos", type=float, default=1.5, help="ganancia de posicion, 1/s")
+    g.add_argument("--k-pos", type=float, default=2.0, help="ganancia de posicion, 1/s")
     g.add_argument("--k-rumbo", type=float, default=2.0, help="ganancia de rumbo, 1/s")
     g = p.add_argument_group("decisiones")
     g.add_argument("--d-aprox", type=float, default=0.45, help="punto de alineacion antes del centro, m")
     g.add_argument("--d-salida", type=float, default=0.35, help="avance despues del centro para darla por cruzada, m")
-    g.add_argument("--tol-pos", type=float, default=0.06, help="tolerancia del punto de alineacion, m")
-    g.add_argument("--tol-rumbo", type=float, default=8.0, help="tolerancia de rumbo al alinear, grados")
-    g.add_argument("--barrido", type=float, default=100.0, help="busqueda: gira hasta +- esto, grados")
-    g.add_argument("--mirar-s", type=float, default=1.0, help="busqueda: segundos quieto mirando al frente")
+    g.add_argument("--tol-pos", type=float, default=0.10, help="tolerancia del punto de alineacion, m")
+    g.add_argument("--tol-rumbo", type=float, default=12.0, help="tolerancia de rumbo al alinear, grados")
+    g.add_argument("--barrido", type=float, default=100.0, help="busqueda: gira hasta +- esto, grados (cubre puertas a 90 grados con la mitad del campo de la camara de margen)")
+    g.add_argument("--mirar-s", type=float, default=0.4, help="busqueda: segundos quieto mirando al frente")
     g.add_argument("--latencia", type=float, default=0.05, help="retardo de la camara respecto de su marca de tiempo, s")
     g.add_argument("--w-medir", type=float, default=30.0, help="girando mas rapido que esto (grados/s) la imagen no se usa para ubicar")
-    g.add_argument("--asentar-s", type=float, default=0.4, help="busqueda: al ver algo, espera quieto esto antes de medir, s")
+    g.add_argument("--asentar-s", type=float, default=0.25, help="busqueda: al ver algo, espera quieto esto antes de medir, s")
+    g.add_argument("--d-directa", type=float, default=1.2, help="puerta al frente mas cerca que esto: va sin barrer, m")
     g.add_argument("--confirmar", type=int, default=2, help="cuadros seguidos para creerle a una puerta")
     g.add_argument("--perdido-s", type=float, default=4.0, help="sin ver la puerta este tiempo (y lejos): buscar")
     g.add_argument("--d-ciego", type=float, default=0.8, help="mas cerca de esto no se exige verla, m")

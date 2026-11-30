@@ -175,7 +175,7 @@ Para copiar un zip a la laptop (PowerShell): `scp fede@<IP o robo-pi-5.local>:~/
 
 Del enunciado ([`Documentos/Enunciados/`](Documentos/Enunciados/)) y de lo medido:
 
-- Ruta: pasillo principal → pasillo intermedio → laboratorio F3-03. Croquis en la figura 2 del enunciado, cargado en [`Proyecto_Final/mapa.py`](Proyecto_Final/mapa.py) (`python3 mapa.py` lo dibuja). El croquis no está a escala: se respetan las cotas y lo demás está ESTIMADO.
+- Ruta: pasillo principal → pasillo intermedio → laboratorio F3-03. **El inicio y las dos primeras puertas están en el pasillo de concreto al aire libre; la 3.ª pareja (P3 en `mapa.py`) es la entrada al aula F3-03.** Consecuencias: calibrar el color de los conos con luz de exterior y de interior (el HSV actual exige V ≥ 248, frágil con el cambio de luz), y medir la odometría también sobre concreto (el agarre cambia con el piso). Croquis en la figura 2 del enunciado, cargado en [`Proyecto_Final/mapa.py`](Proyecto_Final/mapa.py) (`python3 mapa.py` lo dibuja). El croquis no está a escala: se respetan las cotas y lo demás está ESTIMADO.
 - Conos naranjas en parejas formando puertas de 50 cm, distribuidas "de manera uniforme". Los conos reales miden **23.5 cm** de alto (el enunciado decía ~18). Base y punta sin medir. Foto: [`Documentos/img/cono_prueba.jpg`](Documentos/img/cono_prueba.jpg).
 - Obstáculos no mapeados: cajas u objetos opacos de al menos 10 cm de alto, en el pasillo intermedio y en el laboratorio. Chocar penaliza.
 - ArUco final: **`DICT_ARUCO_ORIGINAL`, ID 1**, impreso en media hoja carta y pegado en la pared, no muy alto. Lado del cuadro negro ≈ 10 cm (estimado de la foto, sin medir). Foto: [`Documentos/img/aruco_prueba_id1.jpg`](Documentos/img/aruco_prueba_id1.jpg).
@@ -224,6 +224,7 @@ Lo más reciente arriba.
   - Pisos de velocidad en la Pi para todo comando: `V_RUEDA_MIN` 0.15 m/s y `V_RUEDA_MIN_GIRO` 0.30 m/s. `W_MAX` 60 → 120 °/s, `V_APROX` 0.08 → 0.15.
   - `calibrar.py odometria`: `--vel` 0.20 m/s y `--w` 120 °/s por defecto; aborta si el robot no se mueve en 2 s.
 - **`main` incluye la rama `calibracion-y-buscar-conos`** (visor `ver_camara.py`, `buscar_conos.py`, `calibracion.py`/`calibrar_sensores.py`).
+- **`cruzar_puertas.py` más rápido** (13:00): alinea a 0.30 m/s, cruza a 0.28, cámara a 30 fps (antes 15), barre completo ±100° y va a la puerta más cercana de las vistas (antes iba a la primera que aparecía y podía saltarse una). En simulación: 3 puertas en ~40 s (antes ~50 s), incluida una secuencia con la siguiente puerta a 90° a la derecha. El TF-Luna queda quieto al frente en esta prueba (no esquiva); los Sharp son fijos.
 - **Nuevo `cruzar_puertas.py`**: prueba de puertas en cualquier lugar, sin croquis. Busca dos conos lado a lado, se alinea 45 cm antes del centro, cruza hasta 35 cm después y busca la siguiente puerta al frente y a ±100°; si no hay una nueva, se detiene. Busca girando a 115 °/s, se detiene al ver algo y confirma quieto; ubica los conos con la pose del instante de la imagen. Visor en `:8080`. Probado solo en simulación (`pruebas/test_cruzar_puertas.py`).
 
 ### 26 nov 2026 (Esteban)
