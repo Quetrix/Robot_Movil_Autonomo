@@ -1,10 +1,10 @@
 # Estado del robot — documento de traspaso
 
-**Última actualización:** 30 nov 2026, 12:45 (Esteban). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
+**Última actualización:** 30 nov 2026, 12:55 (Esteban). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
 
 Este archivo es el punto de partida para cualquiera del equipo que trabaje con el robot. Dice qué funciona, qué falta, cómo conectarse y qué cuidar. **Cada prueba o cambio se anota aquí** (ver [cómo mantenerlo](#cómo-mantener-este-documento)). El paso a paso de cada prueba está en [`Proyecto_Final/GUIA_PRUEBAS.md`](Proyecto_Final/GUIA_PRUEBAS.md); la arquitectura, el protocolo y el pinout, en [`Proyecto_Final/README.md`](Proyecto_Final/README.md).
 
-**Resumen:** los enlaces USB, la alimentación, el barrido del TF-Luna y el control de las ruedas (con el robot levantado) están verificados. Falta todo lo que se hace en el piso: control con carga, odometría, Sharp, cámara, y las corridas de navegación. El cable del servo es intermitente; hay un plan B con sensores fijos que se activa con una línea.
+**Resumen:** los enlaces USB, la alimentación, el barrido del TF-Luna y el control de las ruedas (con el robot levantado) están verificados. En el piso: detección de conos en la Pi funcionando, radio de rueda calibrado y Sharp/TF calibrados (30 nov). El giro en el sitio no arrancaba a baja velocidad: se subieron los pisos de velocidad. Falta `L_GEOM`, la cámara en el lugar de la prueba y las corridas de navegación (`cruzar_puertas.py` para practicar puertas en cualquier lugar). El cable del servo es intermitente; hay un plan B con sensores fijos que se activa con una línea.
 
 ---
 
@@ -23,27 +23,32 @@ Marcas: ✅ hecho y verificado · 🟡 hecho sin verificar · ⬜ pendiente · �
 - ✅ Firmware `loco-final-1.1` cargado: feedforward remedido con 2×18650 e impulso de arranque.
 - ✅ 5.1 Feedforward (robot levantado). Seguimiento ±2 RPM de 16 a 100 RPM, ambos sentidos.
 - ⬜ 5.2 Verificación del PI **en el piso** (`calibrar.py pi`). Puede pedir más impulso de arranque o subir `I_TERM_MAX`.
-- 🟡 5.3 Odometría (`calibrar.py odometria`): `RADIO_RUEDA = 0.0306` (30 nov). Falta `L_GEOM`: el giro a 45 °/s no arrancó en el piso; repetir con el nuevo valor por defecto (60 °/s). Después, `RADIO` y `L_GEOM` en `locomocion.ino` (difieren > 5 %) y recargar.
-- ✅ Piso de velocidad de rueda en la Pi: `V_RUEDA_MIN = 0.15` m/s (~47 RPM, `config.py`); todo comando menor se escala (`enlaces.piso_rueda`). `V_APROX` 0.08 → 0.15.
+- 🟡 5.3 Odometría (`calibrar.py odometria`): `RADIO_RUEDA = 0.0306` (30 nov, en `config.py`). Falta `L_GEOM`: a 45 y 60 °/s el giro no completó media vuelta; repetir con el nuevo valor por defecto (120 °/s, se aborta solo si el robot no se mueve en 2 s). Después, `RADIO` y `L_GEOM` en `locomocion.ino` (difieren > 5 %) y recargar.
+- 🟡 Pisos de velocidad de rueda en la Pi (`enlaces.piso_rueda`, se aplican a todo comando): `V_RUEDA_MIN = 0.15` m/s (~47 RPM) para avanzar y `V_RUEDA_MIN_GIRO = 0.30` m/s (~94 RPM, 115 °/s) cuando el comando es sobre todo giro. Probado en simulación; falta verificar en el piso que el giro arranca. Si no, subir `V_RUEDA_MIN_GIRO` o `I_TERM_MAX` en `locomocion.ino`.
+- ⬜ Desvío lateral en recta: en los 2 m de la odometría se fue ligeramente a la derecha (sin medir cuánto).
 - 🟡 KY-032 frontal conectado (GPIO34) y habilitado; no se ha probado frenando en el piso.
 
 ### Percepción
 - ✅ Firmware `perc-final-1.3` cargado. TF-Luna a 102 Hz con el servo barriendo (antes 25 Hz; ver bitácora).
 - ✅ 5.4 Anclas del servo: centro 1445 µs, ±60° en 1112/1778 µs. Coincide con las marcas de la placa.
 - ⬜ 5.5 Lag del barrido (`calibrar.py lag`).
-- ⬜ 5.6 Tablas de los Sharp (`calibrar.py sharp`) y 5.7 su ángulo real (están a 45° nominal).
+- 🟡 5.6 Sharp y TF-Luna calibrados el 30 nov. Si se hizo con `calibrar_sensores.py`, el resultado es `Proyecto_Final/calibracion.json` (no está en git) y debe estar en la carpeta de `main` de la Pi (`~/Robot_Movil_Autonomo/Proyecto_Final/`), no solo en `~/camera-calib`. `enlaces.py` lo aplica si existe.
+- ⬜ 5.7 Ángulo real de los Sharp (están a 45° nominal).
 - ⬜ Arreglar el cable del servo (conector triple + 3 jumpers, falla con algunas flexiones). Mientras tanto, ver [plan B](#plan-b-sensores-fijos).
 - ⬜ KY-032 trasero: montado, sin conectar; es opcional.
 
 ### Cámara y visión
 - ✅ Detección de conos probada en Windows; detección del ArUco de la prueba verificada con una foto (`DICT_ARUCO_ORIGINAL`, ID 1).
 - 🟡 Cámara a 12° hacia abajo, lente a 222 mm del piso (medido 25 nov).
-- ⬜ 5.8 FOV real de la cámara y color de los conos **en el lugar de la prueba** (el HSV actual se calibró en otro lugar).
-- ⬜ Probar la detección de conos y ArUco en la Pi con `diagnostico.py camara`.
+- ✅ Detección de conos en la Pi (30 nov, visor `ver_camara.py` a ~14 fps): conos y distancias correctos con los conos de práctica.
+- 🟡 HSV calibrado el 30 nov fuera del lugar de la prueba: H 142–25, S ≥ 95, V ≥ 248. Funciona con mucha luz, pero V ≥ 248 es frágil; recalibrar en F3-03 con el visor.
+- ⬜ 5.8 FOV real de la cámara e inclinación (`calibrar.py camara`).
+- ⬜ Detección del ArUco en la Pi.
 
 ### Navegación y prueba final
 - ✅ Simulador: completa la ruta con barrido y con sensores fijos (una corrida de cada uno; el simulador es idealizado).
-- ⬜ Corridas reales por tramos: recta con una puerta, una puerta con obstáculo, estacionar en el ArUco.
+- ⬜ Prueba de puertas en el robot con `cruzar_puertas.py` (sin croquis, sin obstáculos). En simulación cruza 3 puertas seguidas con ruido de cámara, ±5 % de error de odometría y 0–0.3 s de retardo de cámara.
+- ⬜ Corridas reales por tramos con `robot.py`: recta con una puerta, una puerta con obstáculo, estacionar en el ArUco.
 - ⛔ Posiciones reales de las puertas en `mapa.py`: el croquis no está a escala y todo lo que no tiene cota está ESTIMADO.
 - ⛔ Lado real del ArUco (`ARUCO_LADO_M` = 0.10, estimado de la foto), su altura y si está en pared o en piso.
 - ⬜ `D_ESTACIONAR` (distancia final al marcador, 0.25 m) según dónde quede el marcador.
@@ -67,10 +72,13 @@ Marcas: ✅ hecho y verificado · 🟡 hecho sin verificar · ⬜ pendiente · �
 | PWM del servo | MCPWM (no LEDC: `ledcWrite` bloqueaba 37 ms) | `percepcion.ino` |
 | Sharp | fijos a ±45° hacia afuera | `geometria_robot.py` |
 | Cámara | 640×480, 12° hacia abajo, lente a 222 mm | `config.py`, `geometria_robot.py` |
-| Conos | 23.5 cm de alto (medido), puertas de 50 cm (enunciado) | `config.py`, `config_conos.json` |
+| Conos | 23.5 cm de alto (medido), puertas de 50 cm entre centros (enunciado) | `config.py`, `config_conos.json` |
+| Conos de práctica | 18.5 cm de alto (generatriz 19 cm, Ø base 11.5 cm, Ø punta 2.7 cm): usar `--alto-cono 0.185` | argumento de `cruzar_puertas.py` |
+| Color de conos | HSV 142–25 / S ≥ 95 / V ≥ 248 (30 nov, no en el lugar de la prueba) | `config_conos.json` (lo escribe el visor) |
 | ArUco | `DICT_ARUCO_ORIGINAL`, ID 1, lado ~0.10 m (estimado) | `config.py` |
-| Rueda / geometría | radio 0.029 m, L = 0.15 m (sin calibrar) | `config.py` y `locomocion.ino` |
-| Velocidades | crucero 0.20 m/s, cruce 0.15, aproximación 0.08, rueda máx. 120 RPM | `config.py` |
+| Rueda / geometría | Pi: radio 0.0306 m (calibrado), L = 0.15 m (sin calibrar). Firmware: aún 0.029 / 0.15 | `config.py` y `locomocion.ino` |
+| Velocidades | crucero 0.20 m/s, cruce 0.15, aproximación 0.15, giro máx. 120 °/s, rueda máx. 120 RPM | `config.py` |
+| Pisos de velocidad | rueda ≥ 0.15 m/s (~47 RPM) al avanzar, ≥ 0.30 m/s (~94 RPM) al girar; comandos menores se escalan | `config.py` (`V_RUEDA_MIN`, `V_RUEDA_MIN_GIRO`) |
 | Feedforward | curva de mantenimiento 95..255 PWM + impulso de arranque por rueda | `locomocion.ino` |
 
 ### Plan B: sensores fijos
@@ -185,7 +193,9 @@ Del enunciado ([`Documentos/Enunciados/`](Documentos/Enunciados/)) y de lo medid
 
 ## Cómo trabajar con GitHub
 
-- Todo se trabaja sobre **`main`**. La rama `final-limpieza` ya se unió (PR #3, 26 nov) y se puede borrar desde GitHub.
+- Todo se trabaja sobre **`main`**. Las ramas `final-limpieza` (PR #3, 26 nov) y `calibracion-y-buscar-conos` (30 nov) ya están unidas y se pueden borrar desde GitHub.
+- **La Pi solo hace `git pull`** (el repo es público, no pide clave). Para subir algo hecho en la Pi, copiarlo a la laptop con `scp` y subirlo desde ahí: GitHub no acepta la contraseña de la cuenta para `push`, pide un token.
+- **Qué guarda cada calibración:** `calibrar.py` solo imprime valores (se copian a mano a `config.py` o al firmware) y guarda CSV en `registros/` (no se sube). `ver_camara.py`/`paso2_calibrar_color.py` escriben `config_conos.json` y `calibrar_sensores.py` escribe `calibracion.json`, ambos en `Proyecto_Final/` de la carpeta desde donde se corren.
 - **Antes de empezar:** Pull en la laptop y `git pull` en la Pi.
 - **Al terminar un cambio:** commit con un mensaje que diga qué y por qué (por ejemplo "locomocion 1.2: sube I_TERM_MAX a 50 tras la prueba en piso"), push, y anotar el resultado en la bitácora de este archivo.
 - Si cambian un firmware, suban la versión (`VERSION[]`) para poder confirmar en la Pi cuál está cargado.
@@ -206,11 +216,15 @@ Después de cada prueba o cambio:
 Lo más reciente arriba.
 
 ### 30 nov 2026 (Esteban)
-- **Giro en el sitio:** a 60 °/s tampoco completó media vuelta. Piso propio para comandos de giro `V_RUEDA_MIN_GIRO = 0.30` m/s (~94 RPM, 115 °/s), `W_MAX` 60 → 120 °/s, `calibrar.py odometria --w` 120 °/s por defecto y se aborta si el robot no se mueve en 2 s.
-- **`main` incluye la rama `calibracion-y-buscar-conos`** (visor `ver_camara.py`, `buscar_conos.py`, `calibracion.py`/`calibrar_sensores.py`). Nuevo `cruzar_puertas.py` para probar puertas sin el croquis; probado en simulación (3 puertas, con ruido y error de escala de odometría).
-- **Odometría, recta:** 2.020 m por odometría, 2.130 m reales → `RADIO_RUEDA = 0.0306`. Se desvió ligeramente a la derecha durante la recta.
-- **Odometría, giro:** a 45 °/s (≈39 RPM de rueda) el robot casi no giró en el piso: el PWM no alcanza para arrancar con la carga del giro en el sitio. `calibrar.py odometria` ahora acepta `--vel` (0.20 m/s) y `--w` (60 °/s), y la Pi aplica un piso de velocidad de rueda a todo comando (`V_RUEDA_MIN`). Si a 60 °/s sigue sin girar, subir `I_TERM_MAX` en `locomocion.ino`.
-- `config_conos.json` con el HSV calibrado en sitio. Conos de práctica: 18.5 cm de alto (generatriz 19 cm, bases Ø11.5/2.7 cm); los de la prueba miden 23.5 cm.
+- **Pi pasada a `main`** (estaba en `final-limpieza`, con `alto_cono_m` 0.18 y el código viejo). Las pruebas de cámara se hacían en un segundo clon, `~/camera-calib`, en la rama `calibracion-y-buscar-conos`.
+- **Cámara:** detección de conos funcionando en la Pi con el visor (`ver_camara.py`, ~14 fps). HSV guardado en `config_conos.json` y subido. Conos de práctica: 18.5 cm de alto (generatriz 19 cm, bases Ø11.5/2.7 cm); los de la prueba miden 23.5 cm.
+- **Sharp y TF-Luna calibrados** (ver checklist 5.6 para dónde queda el archivo).
+- **Odometría, recta** (0.15 m/s): 2.020 m por odometría, 2.130 m reales → `RADIO_RUEDA = 0.0306`. Se desvió ligeramente a la derecha durante la recta.
+- **Odometría, giro:** a 45 °/s (≈39 RPM de rueda) y luego a 60 °/s (≈47 RPM) el robot no completó media vuelta: el giro en el sitio pide mucho más torque y el PWM no alcanza a esas velocidades. Conclusión: no se prueba a velocidades bajas; un error a velocidad media-alta es preferible a que no se mueva.
+  - Pisos de velocidad en la Pi para todo comando: `V_RUEDA_MIN` 0.15 m/s y `V_RUEDA_MIN_GIRO` 0.30 m/s. `W_MAX` 60 → 120 °/s, `V_APROX` 0.08 → 0.15.
+  - `calibrar.py odometria`: `--vel` 0.20 m/s y `--w` 120 °/s por defecto; aborta si el robot no se mueve en 2 s.
+- **`main` incluye la rama `calibracion-y-buscar-conos`** (visor `ver_camara.py`, `buscar_conos.py`, `calibracion.py`/`calibrar_sensores.py`).
+- **Nuevo `cruzar_puertas.py`**: prueba de puertas en cualquier lugar, sin croquis. Busca dos conos lado a lado, se alinea 45 cm antes del centro, cruza hasta 35 cm después y busca la siguiente puerta al frente y a ±100°; si no hay una nueva, se detiene. Busca girando a 115 °/s, se detiene al ver algo y confirma quieto; ubica los conos con la pose del instante de la imagen. Visor en `:8080`. Probado solo en simulación (`pruebas/test_cruzar_puertas.py`).
 
 ### 26 nov 2026 (Esteban)
 - **Unión a `main`** del PR #3 (`final-limpieza`). Conos a 23.5 cm y ArUco ORIGINAL/ID 1 en `config.py`. Script de red de respaldo agregado (sin instalar).
