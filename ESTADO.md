@@ -139,6 +139,7 @@ Para forzar el hotspot aunque haya red: `sudo nmcli con up robot-ap`. Si en alg�
 | `python3 diagnostico.py servo F 30` | mantener el servo en un ángulo (Ctrl+C sale) |
 | `python3 diagnostico.py camara` | fps, conos y ArUco detectados; guarda fotos |
 | `python3 exportar.py --zip` | convierte el último registro a CSV + `resumen.txt` y lo comprime |
+| `python3 cruzar_puertas.py --alto-cono 0.185` | prueba genérica en cualquier lugar: busca una puerta, la cruza, busca la siguiente adelante o a los lados (±100°) y se detiene si no hay más. Visor en `:8080` |
 | `python3 robot.py` | programa de la prueba: espera el botón |
 | `python3 robot.py --sim` | simulador completo en cualquier PC |
 
@@ -205,6 +206,7 @@ Después de cada prueba o cambio:
 Lo más reciente arriba.
 
 ### 30 nov 2026 (Esteban)
+- **`main` incluye la rama `calibracion-y-buscar-conos`** (visor `ver_camara.py`, `buscar_conos.py`, `calibracion.py`/`calibrar_sensores.py`). Nuevo `cruzar_puertas.py` para probar puertas sin el croquis; probado en simulación (3 puertas, con ruido y error de escala de odometría).
 - **Odometría, recta:** 2.020 m por odometría, 2.130 m reales → `RADIO_RUEDA = 0.0306`. Se desvió ligeramente a la derecha durante la recta.
 - **Odometría, giro:** a 45 °/s (≈39 RPM de rueda) el robot casi no giró en el piso: el PWM no alcanza para arrancar con la carga del giro en el sitio. `calibrar.py odometria` ahora acepta `--vel` (0.20 m/s) y `--w` (60 °/s), y la Pi aplica un piso de velocidad de rueda a todo comando (`V_RUEDA_MIN`). Si a 60 °/s sigue sin girar, subir `I_TERM_MAX` en `locomocion.ino`.
 - `config_conos.json` con el HSV calibrado en sitio. Conos de práctica: 18.5 cm de alto (generatriz 19 cm, bases Ø11.5/2.7 cm); los de la prueba miden 23.5 cm.
