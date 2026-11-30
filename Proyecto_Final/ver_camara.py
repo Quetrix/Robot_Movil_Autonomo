@@ -62,9 +62,9 @@ img{max-width:100%;border:1px solid #444;cursor:crosshair;display:block}.f{margi
 <div class="paso">Un perfil por zona de luz. robot.py usa <b>exterior</b> en P1-P3 y <b>aula</b> en P4, P5 y el ArUco (config.PERFIL_POR_PUERTA).</div></div>
 <div class="caja"><b>Calibrar el perfil seleccionado:</b>
 <button onclick="llamar('/cero')">1. Empezar de cero</button>
-<span class="paso">&rarr; arrastra un recuadro sobre el cuerpo naranja de <b>cada</b> cono (los dos de la puerta, y uno lejano o en sombra si hay) &rarr;</span>
+<span class="paso">&rarr; arrastra un recuadro sobre el cuerpo naranja de un cono &rarr;</span>
 <button class="p" onclick="auto()">2. Auto (exposicion + color)</button>
-<span class="paso">&rarr;</span>
+<span class="paso">&rarr; si falta un cono, arrastra otro recuadro sobre el &rarr;</span>
 <button class="p" id="bguardar" onclick="guardar()">3. Guardar</button>
 <button onclick="llamar('/deshacer')">Deshacer recuadro</button><button onclick="llamar('/borrar')">Descartar cambios</button>
 <div id="diag">...</div><div id="aviso"></div><div id="msg"></div></div>
@@ -274,7 +274,6 @@ class Servidor:
         self.manual = False                                 # ajustado con sliders
         self.pila = []                                      # cuantas muestras aporto cada seleccion
         self.ultima_caja = None                             # (xa, ya, xb, yb) del ultimo recuadro
-        self.cajas = []                                     # todos los recuadros desde "Empezar de cero"
         self._lock = threading.Lock()
 
     # ---- calibracion de color por clics (x, y normalizados 0..1 sobre la imagen)
@@ -326,7 +325,7 @@ class Servidor:
     def cero(self):
         """Empieza un rango nuevo: el proximo recuadro o clic define el rango desde cero."""
         with self._lock:
-            self.muestras, self.pila, self.cajas = [], [], []
+            self.muestras, self.pila = [], []
             self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = [0, 255, 255], [0, 255, 255]   # no detecta nada
             self.manual = True
         self.mensaje = "rango vacio: arrastra un recuadro sobre el cuerpo naranja de cada cono"
@@ -373,16 +372,16 @@ class Servidor:
         with self._lock:
             self.muestras.append((h, sat, val))
             self.pila.append(1)
-            self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = rango_hsv(self.muestras, 6, 25, 40)
+            self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = rango_hsv(self.muestras, 4, 8, 15)
         self.mensaje = "clic en (%d,%d): H=%d S=%d V=%d" % (x, y, h, sat, val)
         return self.estado()
 
     def autocalibrar(self):
-        """Con TODOS los recuadros desde "Empezar de cero" (uno por cono): exposicion manual, ganancia
-        minima, y busca la exposicion que maximiza la fraccion de pixeles naranjas sin quemar del PEOR
-        recuadro (asi ningun cono queda quemado ni oscuro; con sol el cono sale blanco: S baja y V 255).
-        Despues calcula el rango HSV con todos los recuadros. Tarda unos segundos."""
-        if not self.cajas:
+        """Con el ultimo recuadro (sobre un cono): exposicion manual, ganancia minima, y busca la
+        exposicion que deja MAS pixeles naranjas sin quemar dentro del recuadro (con sol el cono sale
+        blanco: S baja y V 255, y ningun rango de color lo separa del fondo). Despues calcula el rango
+        HSV de ese recuadro con esa exposicion. Tarda unos segundos."""
+        if not self.ultima_caja:
             self.mensaje = "primero arrastra un recuadro sobre el cuerpo de un cono"
             return self.estado()
         ctr = V.listar_controles(self.v.indice)
@@ -406,12 +405,10 @@ class Servidor:
             V.fijar_controles(self.v.indice, {nombre_exp: e})
             time.sleep(0.4)                     # que lleguen cuadros con la exposicion nueva
             cuadro = self.v.ultimo_cuadro
-            fracciones = []
-            for xa, ya, xb, yb in self.cajas:
-                hsv = cv2.cvtColor(cuadro[ya:yb + 1, xa:xb + 1], cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(int)
-                naranja = ((hsv[:, 0] <= 25) | (hsv[:, 0] >= 165)) & (hsv[:, 1] >= 90) & (hsv[:, 2] >= 40) & (hsv[:, 2] <= 250)
-                fracciones.append(naranja.mean() if len(hsv) else 0.0)
-            return (min(fracciones), sum(fracciones))        # primero el peor cono, luego el total
+            xa, ya, xb, yb = self.ultima_caja
+            hsv = cv2.cvtColor(cuadro[ya:yb + 1, xa:xb + 1], cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(int)
+            naranja = ((hsv[:, 0] <= 25) | (hsv[:, 0] >= 165)) & (hsv[:, 1] >= 100) & (hsv[:, 2] >= 60) & (hsv[:, 2] <= 245)
+            return int(naranja.sum())
         valores, e = [], max(lo, 1)
         while e <= hi:
             valores.append(e)
@@ -422,32 +419,22 @@ class Servidor:
             if lo <= e <= hi and e not in notas:
                 notas[e] = puntaje(e)
         mejor = max(notas, key=notas.get)
-        aviso = ""
-        if notas[mejor][0] < 0.05:
-            # Ninguna exposicion sirve para todos (uno al sol y otro en sombra fuerte): la que mas
-            # naranja da en total, y se avisa.
-            mejor = max(notas, key=lambda e: notas[e][1])
-            if notas[mejor][1] < 0.05:
-                self.mensaje = "no encontre naranja en los recuadros con ninguna exposicion: encierra solo el cuerpo de cada cono"
-                return self.estado()
-            aviso = " OJO: ninguna exposicion sirve para todos los recuadros (demasiada diferencia de luz); se uso la mejor en total."
+        if notas[mejor] < 30:
+            self.mensaje = "no encontre naranja en el recuadro con ninguna exposicion: encierra solo el cuerpo del cono"
+            return self.estado()
         V.fijar_controles(self.v.indice, {nombre_exp: mejor})
         time.sleep(0.4)
         self.v.cfg["controles"] = dict(fijos, **{nombre_exp: mejor})
-        cajas = list(self.cajas)
         with self._lock:
             self.muestras, self.pila = [], []
+        xa, ya, xb, yb = self.ultima_caja
         alto, ancho = self.v.ultimo_cuadro.shape[:2]
-        for xa, ya, xb, yb in cajas:                   # color con la exposicion elegida, todos los conos
-            self.caja(xa / ancho, ya / alto, xb / ancho, yb / alto, registrar=False)
-        with self._lock:
-            if self.muestras:
-                self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = rango_hsv(self.muestras, 6, 25, 40)
-        self.mensaje = ("exposicion %s=%d con %d recuadro(s) (peor cono %.0f %% naranja). Revisa que se vean "
-                        "todos los conos y guarda.%s" % (nombre_exp, mejor, len(cajas), 100 * notas[mejor][0], aviso))
+        self.caja(xa / ancho, ya / alto, xb / ancho, yb / alto)
+        self.mensaje = "exposicion %s=%d (%d px naranja) y color del recuadro. Revisa la Mascara y guarda en el perfil. %s" % (
+            nombre_exp, mejor, notas[mejor], self.mensaje)
         return self.estado()
 
-    def caja(self, x0, y0, x1, y1, registrar=True):
+    def caja(self, x0, y0, x1, y1):
         """Recuadro alrededor de un cono: usa solo los pixeles naranja/rojos intensos de adentro
         (descarta franja blanca y fondo) y suma sus extremos (tono 5-95%, S 25%, V 20%) al rango."""
         cuadro = self.v.ultimo_cuadro
@@ -458,8 +445,6 @@ class Servidor:
         xa, xb = sorted((int(min(max(x0, 0), 1) * ancho), int(min(max(x1, 0), 1) * ancho)))
         ya, yb = sorted((int(min(max(y0, 0), 1) * alto), int(min(max(y1, 0), 1) * alto)))
         self.ultima_caja = (xa, ya, xb, yb)
-        if registrar:
-            self.cajas.append(self.ultima_caja)
         px = cv2.cvtColor(cuadro[ya:yb + 1, xa:xb + 1], cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(int)
         px = px[(px[:, 1] >= 80) & (px[:, 2] >= 40)]                  # fuera blanco/gris/negro
         if len(px) < 20:
@@ -483,19 +468,16 @@ class Servidor:
         with self._lock:
             self.muestras.extend(nuevas)
             self.pila.append(len(nuevas))
-            self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = rango_hsv(self.muestras, 6, 25, 40)
-        self.mensaje = "recuadro %d: %d px, H %d-%d S>=%d V>=%d" % (len(self.cajas), len(px), h_lo, h_hi, s_lo, v_lo)
+            self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = rango_hsv(self.muestras, 4, 8, 15)
+        self.mensaje = "cono: %d px, H %d-%d S>=%d V>=%d" % (len(px), h_lo, h_hi, s_lo, v_lo)
         return self.estado()
 
     def deshacer(self):
         with self._lock:
             if self.pila:
-                n = self.pila.pop()
-                del self.muestras[len(self.muestras) - n:]
-                if n == 2 and self.cajas:                      # el recuadro aporta 2 muestras, el clic 1
-                    self.cajas.pop()
+                del self.muestras[len(self.muestras) - self.pila.pop():]
             if self.muestras:
-                self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = rango_hsv(self.muestras, 6, 25, 40)
+                self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = rango_hsv(self.muestras, 4, 8, 15)
             else:
                 self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = list(self.original[0]), list(self.original[1])
         self.mensaje = "deshecho"
@@ -514,7 +496,6 @@ class Servidor:
         with self._lock:
             self.muestras = []
             self.pila = []
-            self.cajas = []
             self.manual = False
             self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = list(self.original[0]), list(self.original[1])
         self.mensaje = "volvio al rango del archivo"

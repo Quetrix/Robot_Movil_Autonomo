@@ -84,6 +84,11 @@ RADIO_IGNORAR_CONO = 0.15     # puntos de la falda cerca de un cono de la puerta
 BUSCAR_GIRO_DEG = 50          # barrido de busqueda alrededor del rumbo esperado
 BUSCAR_ASENTAR_S = 0.35       # BUSCAR: quieto antes de mirar (la imagen tomada girando no sirve)
 BUSCAR_MIRAR_S = 1.0          # BUSCAR: tiempo mirando en cada direccion
+# Barrido de cuerpo en RUTA: cerca de la puerta que se busca, el robot oscila su rumbo mientras sigue
+# avanzando por odometria hacia el punto del croquis; si ve la puerta pasa a ALINEAR, si no, no se detiene.
+BARRIDO_RUTA_DESDE_M = 4.0    # empieza a barrer a esta distancia de la puerta del croquis
+BARRIDO_RUTA_AMPLITUD_DEG = 30
+BARRIDO_RUTA_PERIODO_S = 5.0  # pico de giro = 2*pi/T * A = 0.66 rad/s (< 0.8: la vision sigue ubicando)
 ACERCAR_MAX = 2               # BUSCAR sin puerta pero con un cono o mancha naranja: acercarse y volver a mirar (veces por puerta)
 ACERCAR_VISTA_M = 1.2         # con un cono: punto de vista a esto antes de la puerta (sobre su normal del croquis)
 ACERCAR_PASO_M = 0.5          # con solo una mancha (sin distancia): avance hacia ella
@@ -92,7 +97,8 @@ RADIO_PUERTA_CROQUIS = 2.5    # una puerta vista se acepta si esta a menos de es
 # se esquiva y el TF queda quieto al frente. None = siempre activos. Queda en None porque el croquis
 # marca obstaculos FIJOS afuera (sala de inicio y pasillo junto a P2); en simulacion, sin esquivar,
 # el robot queda trabado contra el del pasillo. Poner "P3" solo si esos bloques no existen.
-OBSTACULOS_DESDE_PUERTA = None
+OBSTACULOS_DESDE_PUERTA = "P3"   # 30 nov: afuera no hay obstaculos y el sol satura los IR (Sharp, KY-032):
+                                 # daban obstaculos falsos y el robot se quedaba quieto despues de P1
 # Perfil de color (config_conos.json, se calibran en ver_camara.py) que se usa al buscar cada puerta.
 # Si un perfil no existe se sigue con el que este activo.
 PERFIL_POR_PUERTA = {"P1": "afuera", "P2": "afuera", "P3": "afuera", "P4": "aula", "P5": "aula",

@@ -19,8 +19,9 @@ import mapa
 import protocolo as P
 from odometria import a_local
 
-# Obstaculos sorpresa (cajas de 0.25 m) en la ruta, como en la prueba.
-CAJAS = [(7.05, 13.4), (4.6, 11.95), (1.9, 8.9), (4.3, 5.6)]
+# Obstaculos sorpresa (cajas de 0.25 m) en la ruta, como en la prueba: solo DENTRO del aula
+# (30 nov: afuera no se colocan obstaculos).
+CAJAS = [(1.9, 8.9), (4.3, 5.6)]
 
 
 class PuertoSim:

@@ -85,8 +85,9 @@ class Navegador:
         self._acercamientos, self._pistas = 0, []
         self.cambiar("RUTA", "objetivo %d" % self.i)
         if self.obstaculos_activos and not antes:
-            self.reg.evento("Dentro del aula: obstaculos activos, barrido del TF")
+            self.reg.evento("Dentro del aula: obstaculos activos (falda, EVITAR, IR frontal), barrido del TF")
             self.perc.barrer()
+            self.loco.enviar("Q", 1 if config.IR_FRENTE_HABILITADO else 0)
 
     def _perfil_objetivo(self):
         """Cambia el perfil de color al de la puerta (o fin) que se busca."""
@@ -270,6 +271,8 @@ class Navegador:
                     self.perc.barrer()
                 else:
                     self.perc.enviar("F", 0)  # afuera no hay obstaculos: TF quieto al frente
+                    self.loco.enviar("Q", 0)  # y sin IR frontal (el sol lo satura: frenaba en falso)
+                    self.reg.evento("Afuera: sin obstaculos hasta cruzar %s" % config.OBSTACULOS_DESDE_PUERTA)
                 self.cambiar("RUTA", "(boton)")
             else:
                 self.reg.evento("Rearmado: continua en %s" % self.estado)
@@ -323,8 +326,15 @@ class Navegador:
         if obj["tipo"] == "puerta":
             if self.puerta is not None:
                 return self.cambiar("ALINEAR")
+            # Avanza por odometria al punto del croquis mirando hacia la puerta; cerca de ella oscila el
+            # rumbo (barrido de cuerpo) para que la camara cubra los lados. Si la ve: ALINEAR.
             meta = self.odom.mundo_a_odom(obj["puerta"].punto(-config.D_APROX_PUERTA))
-            d = self.ir_a(meta, self.rumbo_hacia(meta), config.V_CRUCERO)
+            centro = self.odom.mundo_a_odom((obj["puerta"].x, obj["puerta"].y))
+            rumbo = self.rumbo_hacia(centro)
+            if math.dist(self.odom.pose_odom()[:2], centro) < config.BARRIDO_RUTA_DESDE_M:
+                rumbo += math.radians(config.BARRIDO_RUTA_AMPLITUD_DEG) * math.sin(
+                    2 * math.pi * (ahora - self.t_estado) / config.BARRIDO_RUTA_PERIODO_S)
+            d = self.ir_a(meta, rumbo, config.V_CRUCERO)
             if d < 0.25:
                 self.buscar_fase = 0
                 return self.cambiar("BUSCAR", "no veo %s" % obj["puerta"].nombre)
