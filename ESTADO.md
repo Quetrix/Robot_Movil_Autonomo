@@ -216,6 +216,12 @@ Después de cada prueba o cambio:
 Lo más reciente arriba.
 
 ### 30 nov 2026 (Esteban)
+- **15:20, en el laboratorio. Medidas definitivas:** conos de 23 cm de alto (base Ø13.5, punta Ø2.5), puertas exactamente a 50 cm entre centros (tolerancia bajada a ±0.15), ArUco de 10×10 cm con la base del código a 22.5 cm del piso.
+  - **Perfiles de color** en `config_conos.json` (p. ej. `exterior`, `aula`), calibrados y guardados desde `ver_camara.py`. `robot.py` cambia de perfil según la puerta (`config.PERFIL_POR_PUERTA`: P1–P3 exterior, P4–P5 y fin aula). Si un perfil no existe, sigue con el activo.
+  - **Visor:** selector de perfil, "Empezar de cero", recuadro sobre cada cono, línea de diagnóstico (cuántos conos, distancias, separación medida contra la esperada) y separación dibujada entre cada par (verde/rojo). Avisa si el rango incluye rosado.
+  - **`robot.py` BUSCAR mira quieto** (gira, 0.35 s quieto, 1 s mirando en cada dirección) y no usa imágenes tomadas girando rápido. `TOL_RUMBO` 6° → 12° (con el piso de giro no se alcanzaba). La puerta vista se acepta hasta 2.5 m del croquis (antes 1.5).
+  - **Obstáculos solo en el aula:** queda listo (`config.OBSTACULOS_DESDE_PUERTA = "P3"`), pero desactivado (`None`), porque el croquis marca obstáculos fijos afuera y en simulación el robot queda trabado contra el del pasillo si no esquiva. Confirmar si existen.
+  - Simulación de la ruta completa: FIN en 177 s.
 - **13:15, `cruzar_puertas.py` ignoraba la puerta de enfrente y terminó contra una pared.** Causas encontradas:
   1. **Distancia por el plano del piso:** depende de la inclinación de la cámara (12°, nunca medida). Con 2° de error, una puerta de 0.50 m a 2 m se mide de 0.38 o 0.72 m y deja de reconocerse como puerta; a 1 m casi no se nota. Por eso "funcionaba la mitad de las veces". **Cambio en `vision.ubicar_conos`:** con el cono entero en la imagen, la distancia sale de su altura aparente (error proporcional, sin explotar con la distancia); el piso solo si está cortado arriba. Exige `alto_cono_m` correcto: `--alto-cono 0.185` con los conos de práctica.
   2. **Búsqueda girando a 115 °/s y yendo a la puerta "más cercana" de todo el barrido:** imágenes movidas, retardo de cámara y falsos positivos a los lados ganaban a la puerta de enfrente. **Ahora mira quieto** en 0, ±30, ±60 y ±90° y toma la primera vista con puerta confirmada (3 cuadros): la de enfrente gana.

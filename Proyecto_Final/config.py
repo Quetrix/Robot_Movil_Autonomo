@@ -54,10 +54,10 @@ CAMARA_ANCHO, CAMARA_ALTO = 640, 480   # 4:3 = campo vertical completo del IMX21
 CAMARA_FPS = 30
 CAMARA_PROCESAR_HZ = 15       # no subir: a 30 fps la exposicion maxima baja a 33 ms y con el HSV actual (V >= 248) probablemente se pierden conos
 CAMARA_FOV_H_DEG = 60.0       # [MEDIR] calibrar.py camara (objeto de ancho conocido)
-CONO_ALTO_M = 0.235           # medido en los conos de la prueba (26 nov); el enunciado decia ~18 cm
-CONO_SEPARACION_M = 0.50      # puertas de 50 cm
-CONO_SEPARACION_TOL_M = 0.22
-ARUCO_LADO_M = 0.10           # [MEDIR] lado del cuadro negro; ~10 cm estimado de la foto (media hoja carta)
+CONO_ALTO_M = 0.23            # definitivo (30 nov): alto 23 cm, base 13.5 cm, punta 2.5 cm
+CONO_SEPARACION_M = 0.50      # definitivo: exactamente 50 cm entre centros
+CONO_SEPARACION_TOL_M = 0.15  # (antes 0.22) la separacion es exacta: menos parejas falsas
+ARUCO_LADO_M = 0.10           # definitivo: 10 x 10 cm, base del codigo a 22.5 cm del piso (centro a 27.5 cm)
 ARUCO_DICCIONARIOS = ("DICT_ARUCO_ORIGINAL",)   # marcador de la prueba: ORIGINAL, ID 1 (foto del 26 nov)
 ARUCO_CADA_N_CUADROS = 3      # fuera de la fase final se busca ArUco solo 1 de cada N
 
@@ -73,12 +73,24 @@ K_RUMBO = 2.0                 # [1/s] ganancia de rumbo
 D_APROX_PUERTA = 0.60         # punto de alineacion antes del centro de la puerta
 D_SALIDA_PUERTA = 0.30        # se recorre despues del centro antes de dar la puerta por cruzada
 TOL_POS = 0.05
-TOL_RUMBO = math.radians(6)
+TOL_RUMBO = math.radians(12)  # (antes 6: con el piso de giro de 115 grados/s no se alcanzaba sin oscilar)
 D_FRENO_OBST = 0.40           # obstaculo en el pasillo de avance mas cerca que esto -> esquivar
 D_LIBRE_OBST = 0.60           # se retoma la ruta cuando el pasillo de avance esta libre hasta aqui
 V_LATERAL_EVITAR = 0.15
 RADIO_IGNORAR_CONO = 0.15     # puntos de la falda cerca de un cono de la puerta actual
 BUSCAR_GIRO_DEG = 50          # barrido de busqueda alrededor del rumbo esperado
+BUSCAR_ASENTAR_S = 0.35       # BUSCAR: quieto antes de mirar (la imagen tomada girando no sirve)
+BUSCAR_MIRAR_S = 1.0          # BUSCAR: tiempo mirando en cada direccion
+RADIO_PUERTA_CROQUIS = 2.5    # una puerta vista se acepta si esta a menos de esto de la del croquis (antes 1.5)
+# Obstaculos solo dentro del aula: con un nombre de puerta ("P3"), antes de cruzarla no se frena ni
+# se esquiva y el TF queda quieto al frente. None = siempre activos. Queda en None porque el croquis
+# marca obstaculos FIJOS afuera (sala de inicio y pasillo junto a P2); en simulacion, sin esquivar,
+# el robot queda trabado contra el del pasillo. Poner "P3" solo si esos bloques no existen.
+OBSTACULOS_DESDE_PUERTA = None
+# Perfil de color (config_conos.json, se calibran en ver_camara.py) que se usa al buscar cada puerta.
+# Si un perfil no existe se sigue con el que este activo.
+PERFIL_POR_PUERTA = {"P1": "exterior", "P2": "exterior", "P3": "exterior", "P4": "aula", "P5": "aula",
+                     "FIN": "aula"}
 D_ESTACIONAR = 0.25           # [AJUSTAR] distancia final al marcador
 TOL_FINAL_POS = 0.03
 TOL_FINAL_RUMBO = math.radians(3)

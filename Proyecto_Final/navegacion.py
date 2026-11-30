@@ -6,7 +6,10 @@
                       ▼
                    BUSCAR (gira +-BUSCAR_GIRO_DEG; si no la ve, cruza con la posicion del mapa)
   despues de la ultima puerta: RUTA hacia el fin ──ArUco visto──▶ ESTACIONAR ──▶ FIN
-  EVITAR se superpone a RUTA y ALINEAR cuando el pasillo de avance esta ocupado.
+  EVITAR se superpone a RUTA y ALINEAR cuando el pasillo de avance esta ocupado, SOLO dentro del
+  aula (despues de cruzar config.OBSTACULOS_DESDE_PUERTA): afuera no hay obstaculos.
+  BUSCAR mira QUIETO: gira a cada direccion, espera BUSCAR_ASENTAR_S y mira BUSCAR_MIRAR_S.
+  El perfil de color cambia segun la puerta que se busca (config.PERFIL_POR_PUERTA).
   Si se suelta el armado (boton), el robot se detiene y retoma donde iba al volver a armar.
 
 Todo lo visto (puerta, marcador) se guarda en el marco odom: cuando la camara deja de verlo
@@ -44,9 +47,24 @@ class Navegador:
         self._ultimo_avance = (time.monotonic(), 0.0)
         self._t_foto = 0.0
         self._meta = None
+        self._perfil = None
+        self._wz_prev = 0.0
+        self._buscar_sub, self._buscar_t, self._err_prev = "girar", 0.0, None
+        nombres = [o["puerta"].nombre for o in self.objetivos if o["tipo"] == "puerta"]
+        if config.OBSTACULOS_DESDE_PUERTA in nombres:
+            self._i_obst = 1 + next(k for k, o in enumerate(self.objetivos)
+                                    if o["tipo"] == "puerta" and o["puerta"].nombre == config.OBSTACULOS_DESDE_PUERTA)
+        else:
+            self._i_obst = 0                 # sin esa puerta en la ruta: obstaculos siempre activos
+
+    @property
+    def obstaculos_activos(self):
+        return self.i >= self._i_obst
 
     # ------------------------------------------------------------ utilidades
     def cambiar(self, estado, motivo=""):
+        if estado == "BUSCAR" and self.estado != "BUSCAR":
+            self._buscar_sub, self._buscar_t, self._err_prev = "girar", time.monotonic(), None
         if estado != self.estado:
             self.reg.evento("NAV %s -> %s %s" % (self.estado, estado, motivo))
         self.estado, self.t_estado = estado, time.monotonic()
@@ -55,10 +73,25 @@ class Navegador:
         return self.objetivos[self.i] if self.i < len(self.objetivos) else None
 
     def siguiente(self):
+        antes = self.obstaculos_activos
         self.i += 1
         self.puerta = None
         self.buscar_fase = 0
         self.cambiar("RUTA", "objetivo %d" % self.i)
+        if self.obstaculos_activos and not antes:
+            self.reg.evento("Dentro del aula: obstaculos activos, barrido del TF")
+            self.perc.barrer()
+
+    def _perfil_objetivo(self):
+        """Cambia el perfil de color al de la puerta (o fin) que se busca."""
+        obj = self.objetivo()
+        if obj is None or self.vision is None or not hasattr(self.vision, "usar_perfil"):
+            return
+        nombre = config.PERFIL_POR_PUERTA.get(obj["puerta"].nombre if obj["tipo"] == "puerta" else
+                                              ("FIN" if obj["tipo"] == "fin" else None))
+        if nombre and nombre != self._perfil:
+            self._perfil = nombre
+            self.vision.usar_perfil(nombre)
 
     def ir_a(self, xy_odom, rumbo_odom, v_max, ignorar=(), ancho=config.ROBOT_ANCHO_M + 0.06):
         """Control holonomico hacia un punto (odom) con rumbo deseado. Devuelve la distancia."""
@@ -69,7 +102,7 @@ class Navegador:
         v = min(v_max, config.K_POS * d)
         vx, vy = (v * ex / d, v * ey / d) if d > 1e-3 else (0.0, 0.0)
         wz = saturar(config.K_RUMBO * envolver(rumbo_odom - pose[2]), config.W_MAX)
-        if d > 1e-3:
+        if d > 1e-3 and self.obstaculos_activos:
             self.libre = self.falda.pasillo(math.atan2(vy, vx), ancho=ancho, ignorar=ignorar)
             escala = max(0.0, min(1.0, (self.libre - 0.1) / 0.5))   # frena al acercarse
             vx, vy = vx * escala, vy * escala
@@ -93,6 +126,10 @@ class Navegador:
         self._t_vision = r["t"]
         pose = self.odom.pose_odom()
         obj = self.objetivo()
+        if abs(self._wz_prev) > 0.8:         # girando rapido: imagen movida y con retardo, no ubica
+            return
+        if self.estado == "BUSCAR" and self._buscar_sub != "mirar":
+            return
         if obj and obj["tipo"] == "puerta" and self.estado in ("RUTA", "BUSCAR", "ALINEAR", "EVITAR"):
             self._actualizar_puerta(r, pose, obj["puerta"])
         m = r["aruco"]
@@ -130,7 +167,7 @@ class Navegador:
             rumbo_obs = envolver(rumbo_mapa + peso * saturar(envolver(medido - rumbo_mapa), math.radians(30)))
             conos_o = [a_global(pose, k) for k in conos]
             if self.puerta is None:
-                if math.dist(c, self.odom.mundo_a_odom((p.x, p.y))) < 1.5:   # el croquis no esta a escala
+                if math.dist(c, self.odom.mundo_a_odom((p.x, p.y))) < config.RADIO_PUERTA_CROQUIS:  # croquis no a escala
                     self.puerta = {"c": c, "rumbo": rumbo_obs, "t": r["t"], "conos": conos_o}
                     self.reg.evento("Puerta %s vista a %.2f m" % (p.nombre, dist))
                     self._foto("puerta")
@@ -171,7 +208,10 @@ class Navegador:
         if armado and not self._armado_antes:
             if self.estado == "ESPERA":
                 self.odom.fijar_mundo((mapa.INICIO[0], mapa.INICIO[1], math.radians(mapa.INICIO[2])))
-                self.perc.barrer()
+                if self.obstaculos_activos:
+                    self.perc.barrer()
+                else:
+                    self.perc.enviar("F", 0)  # afuera no hay obstaculos: TF quieto al frente
                 self.cambiar("RUTA", "(boton)")
             else:
                 self.reg.evento("Rearmado: continua en %s" % self.estado)
@@ -180,6 +220,7 @@ class Navegador:
             self.reg.evento("Desarmado (paro) en %s" % self.estado)
         self._armado_antes = armado
         self.perc.keepalive()
+        self._perfil_objetivo()
         self.actualizar_vision()
         self.cmd = (0.0, 0.0, 0.0)
         self.libre = math.inf
@@ -188,6 +229,7 @@ class Navegador:
             self._vigilar_avance(ahora)
         if armado:
             self.loco.velocidad(*self.cmd)
+        self._wz_prev = self.cmd[2]
         if self.vision is not None and config.FOTO_CADA_S and ahora - self._t_foto > config.FOTO_CADA_S \
                 and self.estado not in ("ESPERA", "FIN"):
             self._t_foto = ahora
@@ -200,6 +242,9 @@ class Navegador:
             self._ultimo_avance = (ahora, self.odom.recorrido)
         elif ahora - t0 > config.T_SIN_AVANCE_S:
             self._ultimo_avance = (ahora, self.odom.recorrido)
+            if not self.obstaculos_activos:
+                self.reg.evento("Sin avance %d s en %s (afuera: no se esquiva)" % (config.T_SIN_AVANCE_S, self.estado))
+                return
             self.reg.evento("Sin avance %d s en %s: se fuerza EVITAR" % (config.T_SIN_AVANCE_S, self.estado))
             self.evitar_lado = -self.evitar_lado
             self._entrar_evitar()
@@ -263,11 +308,25 @@ class Navegador:
                            "t": ahora, "conos": [self.odom.mundo_a_odom(k) for k in p.conos()]}
             self.reg.evento("Puerta %s no vista: se cruza con el croquis" % p.nombre)
             return self.cambiar("ALINEAR")
+        # Mirar QUIETO en cada direccion: girar (con el piso de giro basta con pasar por el rumbo),
+        # asentar y mirar. La vision solo ubica la puerta en la fase "mirar" (actualizar_vision).
         objetivo = envolver(base + giros[self.buscar_fase])
-        err = envolver(objetivo - self.odom.pose_odom()[2])
-        self.cmd = (0.0, 0.0, saturar(1.5 * err, math.radians(35)))
-        if abs(err) < math.radians(4):
+        if self._buscar_sub == "girar":
+            err = envolver(objetivo - self.odom.pose_odom()[2])
+            paso = self._err_prev is not None and err * self._err_prev < 0
+            self._err_prev = err
+            if abs(err) > math.radians(8) and not paso and ahora - self._buscar_t < 4.0:
+                self.cmd = (0.0, 0.0, saturar(1.5 * err, config.W_MAX))
+                return
+            self._buscar_sub, self._buscar_t = "asentar", ahora
+        if self._buscar_sub == "asentar":
+            if ahora - self._buscar_t < config.BUSCAR_ASENTAR_S:
+                return
+            self._buscar_sub, self._buscar_t = "mirar", ahora
+            self._foto("buscar_%d" % self.buscar_fase)
+        if ahora - self._buscar_t >= config.BUSCAR_MIRAR_S:
             self.buscar_fase += 1
+            self._buscar_sub, self._buscar_t, self._err_prev = "girar", ahora, None
 
     def _alinear(self, ahora):
         p = self.puerta

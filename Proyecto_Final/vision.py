@@ -34,14 +34,45 @@ CONFIG_DEFECTO = {
 }
 
 
+# Perfiles de color: la luz cambia a lo largo del recorrido (pasillo exterior / aula), asi que el
+# rango HSV se guarda con nombre. config_conos.json:
+#   {..., "hsv_min", "hsv_max", "area_minima_frac",      <- perfil activo (compatibilidad)
+#    "perfil": "aula", "perfiles": {"exterior": {...}, "aula": {...}}}
+CLAVES_PERFIL = ("hsv_min", "hsv_max", "area_minima_frac")
+
+
 def cargar_config():
     cfg = dict(CONFIG_DEFECTO)
     if RUTA_CONFIG.exists():
         cfg.update(json.loads(RUTA_CONFIG.read_text(encoding="utf-8")))
+    cfg.setdefault("perfiles", {})
+    if not cfg["perfiles"]:                       # archivo viejo: su rango es el perfil "general"
+        cfg["perfiles"]["general"] = {k: cfg[k] for k in CLAVES_PERFIL}
+    if cfg.get("perfil") not in cfg["perfiles"]:
+        cfg["perfil"] = next(iter(cfg["perfiles"]))
+    cfg.update(cfg["perfiles"][cfg["perfil"]])
     return cfg
 
 
-def guardar_config(cfg):
+def usar_perfil(cfg, nombre):
+    """Pone en cfg el rango del perfil (en vivo). False si no existe."""
+    p = cfg.get("perfiles", {}).get(nombre)
+    if p is None:
+        return False
+    for k in CLAVES_PERFIL:
+        if k in p:
+            cfg[k] = list(p[k]) if isinstance(p[k], list) else p[k]
+    cfg["perfil"] = nombre
+    return True
+
+
+def guardar_config(cfg, perfil=None):
+    """Escribe config_conos.json. Con perfil, el rango actual se guarda con ese nombre (lo crea si
+    no existe) y queda como activo; sin perfil, en el perfil activo."""
+    nombre = perfil or cfg.get("perfil") or "general"
+    cfg.setdefault("perfiles", {})[nombre] = {k: (list(cfg[k]) if isinstance(cfg[k], list) else cfg[k])
+                                              for k in CLAVES_PERFIL}
+    cfg["perfil"] = nombre
     RUTA_CONFIG.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
 
 
@@ -200,7 +231,7 @@ def ubicar_conos(conos, modelo, alto_cono):
             base = modelo.al_piso(u, c["y"] + c["h"])
         if base is not None:
             ang = math.atan2(base[1] - modelo.y0, base[0] - modelo.x0)
-            base = (base[0] + 0.05 * math.cos(ang), base[1] + 0.05 * math.sin(ang))  # centro del cono
+            base = (base[0] + 0.0675 * math.cos(ang), base[1] + 0.0675 * math.sin(ang))  # centro (base de 13.5 cm)
             c["metodo"] = "piso"
         else:
             d = alto_cono * modelo.f / c["h"]
@@ -331,6 +362,13 @@ class Vision:
 
     def detener(self):
         self._vivo.clear()
+
+    def usar_perfil(self, nombre):
+        """Cambia el rango de color en vivo. False si el perfil no existe (se queda con el actual)."""
+        ok = usar_perfil(self.cfg, nombre)
+        if self.registro:
+            self.registro.evento("Perfil de color %s%s" % (nombre, "" if ok else ": NO EXISTE, sigue " + self.cfg["perfil"]))
+        return ok
 
     def procesar(self, cuadro, t, n=0):
         conos, _ = detectar_conos(cuadro, self.cfg)
