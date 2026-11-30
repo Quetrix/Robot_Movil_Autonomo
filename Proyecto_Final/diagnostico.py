@@ -214,7 +214,7 @@ def cmd_teleop(args):
                 elif k in " x": v = [0.0, 0.0, 0.0]
                 elif k == "r": loco.enviar("A", 0 if loco.armado else 1)
                 elif k == "i": loco.enviar("Q", 0 if not (loco.flags & 64) else 1)
-                elif k == "\x1b" or k == "z": break
+                elif k == "z": break
                 v[0] = max(-0.3, min(0.3, v[0]))
                 v[1] = max(-0.3, min(0.3, v[1]))
                 v[2] = max(-1.5, min(1.5, v[2]))
@@ -239,7 +239,7 @@ def cmd_teleop(args):
 
 __doc_teleop__ = """Teleoperacion (cada tecla suma un paso; el robot sigue hasta espacio):
   w/s adelante/atras   a/d izquierda/derecha   q/e giro antihorario/horario
-  espacio o x = parar  r = armar/desarmar      i = IR frontal on/off   z o Esc = salir
+  espacio o x = parar  r = armar/desarmar      i = IR frontal on/off   z = salir
 El robot se mueve solo si esta armado (boton o tecla r)."""
 
 
