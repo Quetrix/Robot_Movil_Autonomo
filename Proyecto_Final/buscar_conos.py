@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Busca un cono, se acerca y se detiene frente a el; si no ve ninguno gira sobre si mismo.
 
-    python3 buscar_conos.py                  # robot real + visor de camara en el puerto 8080
-    python3 buscar_conos.py --repetir        # al llegar busca OTRO cono (no el que ya visito)
+    python3 buscar_conos.py                  # recorre los conos uno por uno hasta que no vea mas
+    python3 buscar_conos.py --uno            # solo va al primer cono y se queda ahi
+    python3 buscar_conos.py --vel 0.26       # mas rapido (por defecto 0.22 m/s)
     python3 buscar_conos.py --sim            # prueba la logica sin robot (ver sim.py)
 
 Usa todo lo ya calibrado: ruedas y odometria (config.py), color de conos (config_conos.json, el
@@ -16,9 +17,20 @@ VISOR: http://<ip de la Pi>:8080  (con el hotspot: http://192.168.50.1:8080). La
 arriba dice el estado y la distancia. No abras a la vez robot.py, ver_camara.py ni diagnostico.py.
 
 PERFIL DE VELOCIDAD (distancia del frente del robot al centro del cono)
-    mas de 30 cm .... avance normal (--vel, 0.12 m/s), proporcional al error de rumbo
-    30 a 22 cm ...... rampa de frenado hasta --v-lenta (0.05 m/s)
+    mas de 30 cm .... avance normal (--vel, 0.22 m/s = 72 RPM de rueda); a toda velocidad si el cono
+                      esta a menos de 8 grados del frente; a 30 grados o mas solo gira (primero apunta)
+    30 a 22 cm ...... velocidad lenta (--v-lenta, 0.12 m/s = 39 RPM)
     22 cm ........... PARADA TOTAL -> LLEGUE
+
+PISO DE VELOCIDAD (--v-min, 0.11 m/s = 36 RPM de rueda)
+    Con PWM bajo las ruedas no arrancan (arrancan con PWM 150-165, se paran bajo ~20 RPM). Todo
+    comando que no sea cero y pida menos que el piso en la rueda mas rapida se escala hacia arriba,
+    manteniendo la direccion. Asi nunca queda un motor zumbando sin girar.
+
+CICLO DE CONOS (por defecto)
+    llega a un cono -> lo marca como visitado -> retrocede 35 cm -> se queda quieto 1 s mirando y
+    elige el cono NUEVO mas cercano que ve -> va hacia el -> ... Si da una vuelta completa sin ver
+    ningun cono nuevo, ese era el ultimo: TERMINADO (se para y lo dice). Con --uno se queda en LLEGUE.
 
 DIAGRAMA DE ESTADOS
                             +---------+
@@ -26,9 +38,9 @@ DIAGRAMA DE ESTADOS
                             +---------+
                                  | boton: armado
                                  v
-       +------------------>  +--------+  giro libre: gira sobre si mismo (29 grados/s)
+       +------------------>  +--------+  giro libre: gira sobre si mismo (52 grados/s)
        |   cono perdido      | BUSCAR |  1 vuelta sin ver nada -> REUBICAR
-       |   (>2 s y lejos)    +--------+  2 vueltas -> vuelve a considerar los ya visitados
+       |   (>2 s y lejos)    +--------+  ya visito alguno y 1 vuelta sin nuevos -> TERMINADO
        |                      |   ^  |
        |      cono confirmado |   |  | Sharp/TF a menos de 22 cm: no puedo girar
        |      (3 cuadros)     |   |  v
@@ -46,9 +58,11 @@ DIAGRAMA DE ESTADOS
                           |   +-| EVADIR |  cuando se despeja (>50 cm) retoma el cono
                           |     +--------+
                           v                        +-----------+
-                     +--------+  --repetir         | BLOQUEADO | (ni avanzar, ni girar,
+                     +--------+  (ciclo)           | BLOQUEADO | (ni avanzar, ni girar,
                      | LLEGUE |-----> RETROCEDER   +-----------+  ni retroceder: se para
-                     +--------+                                   y avisa)
+                     +--------+  (--uno: queda     +------------+ y avisa)
+                                  aqui)            | TERMINADO  | no quedan conos nuevos
+                                                   +------------+
 """
 import argparse
 import math
@@ -89,6 +103,7 @@ class Buscador:
         self.visitados = []          # conos ya alcanzados (odom)
         self.d_min = 0.0             # tras visitar uno, solo conos a mas de esto (el de al lado ya fue)
         self.llegadas = 0
+        self.mirar_hasta = 0.0       # tras retroceder: quieto un momento eligiendo el mas cercano
         # busqueda
         self.sentido = 1             # +1 antihorario
         self.giro = 0.0
@@ -174,12 +189,22 @@ class Buscador:
         self.libre = math.inf
         pose = self.odom.pose_odom()
         p, hubo = self._elegir(pose)
-        if armado and self.estado not in ("ESPERA", "LLEGUE", "BLOQUEADO"):
+        if armado and self.estado not in ("ESPERA", "LLEGUE", "BLOQUEADO", "TERMINADO"):
             getattr(self, "_" + self.estado.lower())(ahora, pose, p, hubo)
             self._vigilar_avance(ahora, pose)
+        self.cmd = self.piso(self.cmd)
         if armado:
             self.loco.velocidad(*self.cmd)
         return self.cmd
+
+    def piso(self, cmd):
+        """Escala (vx, vy, wz) para que la rueda mas rapida pida al menos --v-min (m/s en rueda)."""
+        vx, vy, wz = cmd
+        rueda = abs(vx) + abs(vy) + config.L_GEOM * abs(wz)
+        if rueda < 1e-4 or rueda >= self.a.v_min:
+            return cmd
+        k = self.a.v_min / rueda
+        return (vx * k, vy * k, saturar(wz * k, config.W_MAX))
 
     def _vigilar_avance(self, ahora, pose):
         """Si pasa mucho tiempo sin recorrer nada (y no esta girando a proposito), algo pasa."""
@@ -200,6 +225,9 @@ class Buscador:
             self.meta, self.t_visto, self.vueltas = p, ahora, 0
             x, y = a_local(pose, p)
             return self.cambiar("ACERCAR", "cono a %.2f m, %+.0f grados" % (math.hypot(x, y), math.degrees(math.atan2(y, x))))
+        if ahora < self.mirar_hasta:                    # quieto: el mas cercano de los que se ven
+            self.nota = "mirando"
+            return
         estorbo = self.estorbo_giro()
         if estorbo is not None:
             return self._a_retroceder("algo a %.2f m: no puedo girar" % estorbo, pose, descartar=self.meta)
@@ -208,13 +236,12 @@ class Buscador:
         self.yaw_ant = pose[2]
         if self.giro > 2 * math.pi:
             self.giro, self.vueltas = 0.0, self.vueltas + 1
-            if self.vueltas == 1:                       # otro punto de vista: lo que tapaba se corre
+            if self.llegadas:                           # ya recorrio conos y no hay nuevos: era el ultimo
+                return self.cambiar("TERMINADO", "una vuelta sin conos nuevos: recorri %d conos" % self.llegadas)
+            if self.vueltas == 1:                       # nunca vio uno: otro punto de vista
                 return self._a_retroceder("una vuelta sin ver conos: me alejo para ver mejor", pose)
-            self.d_min, self.visitados = 0.0, []        # ya no quedan nuevos: valen los ya visitados
-            self.reg.evento("Sin conos nuevos: vuelvo a considerar los visitados")
-            if self.verboso:
-                print("  (2 vueltas sin conos nuevos: vuelvo a considerar los ya visitados; si sigue asi,"
-                      " revisa el color en el visor)", flush=True)
+            if self.verboso and self.vueltas == 2:
+                print("  (2 vueltas sin ver conos: revisa el color en el visor)", flush=True)
         self.cmd = (0.0, 0.0, self.sentido * self.a.w_busqueda)
         self.nota = "girando %3.0f grados" % math.degrees(self.giro)
 
@@ -235,19 +262,20 @@ class Buscador:
             self.visitados.append(self.meta)
             self.d_min = self.a.d_otro                  # el siguiente, mas lejos: en este ya estuve
             self.reg.evento("Llegue al cono a %.2f m (llegada %d)" % (self.gap, self.llegadas))
-            if self.a.repetir:
-                return self._a_retroceder("llegue: busco otro cono", pose)
+            if not self.a.uno:
+                return self._a_retroceder("llegue al cono %d: busco el siguiente" % self.llegadas, pose)
             return self.cambiar("LLEGUE", "a %.2f m del cono" % self.gap)
         obst = self.falda.pasillo(0.0, ignorar=[(ex, ey, self.a.r_cono)])    # lo que NO es el cono
         self.libre = obst
         if obst < self.a.d_evadir and self.gap > self.a.parar_a + 0.05:
             return self._entrar_evadir(ahora, pose, ex, ey, obst)
-        v = self.a.vel * max(0.0, 1.0 - abs(rumbo) / math.radians(25))       # primero apunta, luego avanza
-        if self.gap <= self.a.d_lento:                                       # rampa 30 -> 22 cm
-            frac = (self.gap - self.a.parar_a) / max(1e-3, self.a.d_lento - self.a.parar_a)
-            v = min(v, self.a.v_lenta * max(0.15, frac))
+        alin = (math.radians(30) - abs(rumbo)) / math.radians(30 - 8)        # 1 bajo 8 grados, 0 desde 30
+        v = self.a.vel * max(0.0, min(1.0, alin))                            # primero apunta, luego avanza
+        if self.gap <= self.a.d_lento:                                       # zona lenta 30 -> 22 cm
+            v = min(v, self.a.v_lenta)
             self.nota = "frenando"
-        self.cmd = (v, 0.0, saturar(self.a.k_giro * rumbo, config.W_MAX))
+        wz = 0.0 if abs(rumbo) < math.radians(2) else saturar(self.a.k_giro * rumbo, config.W_MAX)
+        self.cmd = (v, 0.0, wz)
 
     def _entrar_evadir(self, ahora, pose, ex, ey, obst):
         ign = [(ex, ey, self.a.r_cono)]
@@ -282,6 +310,8 @@ class Buscador:
         if self.perc.ir_trasero and d < 0.05:
             return self.cambiar("BLOQUEADO", "no puedo avanzar, ni girar, ni retroceder")
         if d >= self.a.retro_m or self.perc.ir_trasero or ahora - self.t_estado > 8.0:
+            if self.llegadas:
+                self.mirar_hasta = ahora + self.a.mirar_s
             return self._a_buscar("(retrocedi %.2f m)" % d)
         self.cmd = (-self.a.v_retro, 0.0, 0.0)
         self.nota = "atras %.2f / %.2f m" % (d, self.a.retro_m)
@@ -293,7 +323,7 @@ class Buscador:
             txt += "  cono a %.2f m" % self.gap
         if self.nota:
             txt += "  | " + self.nota
-        if self.a.repetir or self.llegadas:
+        if self.llegadas:
             txt += "  | llegadas %d" % self.llegadas
         return txt
 
@@ -307,19 +337,20 @@ def hilo_enter(loco):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     g = p.add_argument_group("movimiento")
-    g.add_argument("--vel", type=float, default=0.12, help="avance normal, m/s (0.12)")
+    g.add_argument("--vel", type=float, default=0.22, help="avance normal, m/s (0.22)")
     g.add_argument("--d-lento", type=float, default=0.30, help="desde aqui empieza a frenar, m (0.30)")
-    g.add_argument("--v-lenta", type=float, default=0.05, help="velocidad en la zona de frenado, m/s")
+    g.add_argument("--v-min", type=float, default=0.11, help="piso de velocidad de rueda, m/s (0.11 = 36 RPM)")
+    g.add_argument("--v-lenta", type=float, default=0.12, help="velocidad en la zona de frenado, m/s")
     g.add_argument("--parar-a", type=float, default=0.22, help="parada total a esta distancia, m (0.22)")
-    g.add_argument("--w-busqueda", type=float, default=0.5, help="giro buscando, rad/s (29 grados/s)")
+    g.add_argument("--w-busqueda", type=float, default=0.9, help="giro buscando, rad/s (0.9 = 52 grados/s, 44 RPM)")
     g.add_argument("--k-giro", type=float, default=1.6, help="ganancia del giro hacia el cono")
-    g.add_argument("--v-lateral", type=float, default=0.12, help="velocidad al esquivar de lado, m/s")
-    g.add_argument("--v-retro", type=float, default=0.10, help="velocidad de retroceso, m/s")
+    g.add_argument("--v-lateral", type=float, default=0.15, help="velocidad al esquivar de lado, m/s")
+    g.add_argument("--v-retro", type=float, default=0.15, help="velocidad de retroceso, m/s")
     g.add_argument("--retro-m", type=float, default=0.35, help="cuanto retrocede, m")
     g = p.add_argument_group("decisiones")
     g.add_argument("--alcance", type=float, default=4.0, help="ignora conos mas lejos de esto, m")
     g.add_argument("--d-cerca", type=float, default=0.10, help="ignora detecciones mas cerca de esto, m")
-    g.add_argument("--d-otro", type=float, default=0.60, help="tras llegar a uno, el siguiente a mas de esto, m")
+    g.add_argument("--d-otro", type=float, default=0.0, help="tras llegar a uno, el siguiente a mas de esto, m (0 = sin limite)")
     g.add_argument("--confirmar", type=int, default=3, help="cuadros seguidos para creerle a un cono")
     g.add_argument("--perdido-s", type=float, default=2.0, help="segundos sin ver el cono antes de buscar")
     g.add_argument("--d-ciego", type=float, default=0.55, help="mas cerca de esto el cono sale del cuadro, m")
@@ -330,7 +361,9 @@ def main():
     g.add_argument("--evadir-s", type=float, default=10.0, help="maximo esquivando antes de retroceder, s")
     g.add_argument("--sin-avance-s", type=float, default=30.0, help="sin avanzar este tiempo: retrocede, s")
     g = p.add_argument_group("corrida")
-    g.add_argument("--repetir", action="store_true", help="al llegar, retrocede y busca otro cono")
+    g.add_argument("--uno", action="store_true", help="solo va al primer cono (sin ciclo)")
+    g.add_argument("--repetir", action="store_true", help=argparse.SUPPRESS)   # compatibilidad: ya es el defecto
+    g.add_argument("--mirar-s", type=float, default=1.0, help="tras retroceder, segundos quieto eligiendo cono")
     g.add_argument("--puerto", type=int, default=8080, help="puerto del visor de camara")
     g.add_argument("--sin-visor", action="store_true")
     g.add_argument("--camara", default=None)

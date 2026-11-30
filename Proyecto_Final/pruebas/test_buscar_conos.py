@@ -80,11 +80,13 @@ class RegFalso:
 
 class Args:
     """Los mismos valores por defecto que la linea de comandos."""
-    vel, d_lento, v_lenta, parar_a = 0.12, 0.30, 0.05, 0.22
-    w_busqueda, k_giro, v_lateral, v_retro, retro_m = 0.5, 1.6, 0.12, 0.10, 0.35
-    alcance, d_cerca, d_otro, confirmar, perdido_s, d_ciego = 4.0, 0.10, 0.60, 3, 2.0, 0.55
+    vel, d_lento, v_lenta, parar_a, v_min = 0.22, 0.30, 0.12, 0.22, 0.11
+    w_busqueda, k_giro, v_lateral, v_retro, retro_m = 0.9, 1.6, 0.15, 0.15, 0.35
+    alcance, d_cerca, d_otro, confirmar, perdido_s, d_ciego = 4.0, 0.10, 0.0, 3, 2.0, 0.55
     r_cono, d_evadir, d_libre, margen_giro, evadir_s, sin_avance_s = 0.22, 0.30, 0.50, 0.08, 10.0, 30.0
+    uno = False
     repetir = False
+    mirar_s = 1.0
 
 
 def nuevo(**kw):
@@ -141,24 +143,38 @@ class TestPerfilDeVelocidad(unittest.TestCase):
 
     def test_lejos_va_a_velocidad_normal(self):
         b, (vx, _, _) = self.acercando_a(1.5)
-        self.assertAlmostEqual(vx, 0.12, places=3)
+        self.assertAlmostEqual(vx, b.a.vel, places=3)
 
     def test_a_30_cm_empieza_a_frenar(self):
         b, (vx, _, _) = self.acercando_a(0.299)
-        self.assertLessEqual(vx, 0.05)
+        self.assertLessEqual(vx, b.a.v_lenta)
         self.assertGreater(vx, 0.0)
         self.assertEqual(b.estado, "ACERCAR")
 
-    def test_mas_cerca_mas_lento(self):
-        _, (v30, _, _) = self.acercando_a(0.29)
-        _, (v25, _, _) = self.acercando_a(0.25)
-        self.assertLess(v25, v30)
+    def test_zona_lenta_mas_lenta_que_crucero(self):
+        b, (v25, _, _) = self.acercando_a(0.25)
+        self.assertLess(v25, b.a.vel)
+        self.assertGreaterEqual(v25, b.a.v_min - 1e-9)   # pero nunca bajo el piso
+
+    def test_ningun_comando_queda_bajo_el_piso(self):
+        b = nuevo()
+        for cmd in [(0.01, 0, 0), (0, 0.02, 0), (0, 0, 0.1), (0.03, 0, 0.2), (-0.02, 0, 0)]:
+            vx, vy, wz = b.piso(cmd)
+            rueda = abs(vx) + abs(vy) + config.L_GEOM * abs(wz)
+            self.assertGreaterEqual(rueda, b.a.v_min - 1e-9)
+            self.assertEqual([math.copysign(1, c) for c in cmd if c], [math.copysign(1, c) for c in (vx, vy, wz) if c])
+        self.assertEqual(b.piso((0.0, 0.0, 0.0)), (0.0, 0.0, 0.0))   # parado sigue parado
 
     def test_a_22_cm_para_del_todo(self):
-        b, (vx, vy, wz) = self.acercando_a(0.22)
+        b, (vx, vy, wz) = self.acercando_a(0.22, uno=True)
         self.assertEqual(b.estado, "LLEGUE")
         self.assertEqual((vx, vy, wz), (0.0, 0.0, 0.0))
         self.assertEqual(b.llegadas, 1)
+
+    def test_desvio_pequeno_no_lo_frena(self):
+        b = nuevo()
+        mirar(b, (1.5, 1.5 * math.tan(math.radians(6))))  # 6 grados
+        self.assertAlmostEqual(b.cmd[0], b.a.vel, places=3)
 
     def test_gira_hacia_el_cono_antes_de_avanzar(self):
         b = nuevo()
@@ -205,11 +221,10 @@ class TestGiroBloqueado(unittest.TestCase):
 
 class TestElegirOtroCono(unittest.TestCase):
     def test_tras_llegar_descarta_el_visitado_y_toma_uno_mas_lejano(self):
-        b = nuevo(repetir=True)
+        b = nuevo()
         mirar(b, (0.32, 0.0))                           # llega al primero
         self.assertEqual(b.estado, "RETROCEDER")
         self.assertEqual(len(b.visitados), 1)
-        self.assertEqual(b.d_min, 0.60)
         b.odom.pose = (-0.40, 0.0, 0.0)
         b.paso()
         self.assertEqual(b.estado, "BUSCAR")
@@ -219,13 +234,76 @@ class TestElegirOtroCono(unittest.TestCase):
         self.assertAlmostEqual(math.hypot(x - b.odom.pose[0], y - b.odom.pose[1]), math.hypot(1.5, 0.4), places=2)
 
     def test_no_vuelve_a_contar_el_mismo_cono_como_llegada(self):
-        b = nuevo(repetir=True)
+        b = nuevo()
         mirar(b, (0.32, 0.0))
         b.odom.pose = (-0.40, 0.0, 0.0)
         b.paso()
         mirar(b, (0.72, 0.0), n=6)                      # el mismo cono visto de nuevo
         self.assertEqual(b.llegadas, 1)
         self.assertEqual(b.estado, "BUSCAR")
+
+
+def llegar_y_retroceder(b, cono=(0.32, 0.0)):
+    """Llega al cono dado, retrocede (pose 40 cm atras) y queda en BUSCAR."""
+    mirar(b, cono)
+    b.odom.pose = (b.odom.pose[0] - 0.40, b.odom.pose[1], b.odom.pose[2])
+    b.paso()
+
+
+def dar_vuelta(b):
+    """Simula una vuelta completa girando la pose a pasos de 20 grados (sin ver conos)."""
+    x, y, _ = b.odom.pose
+    for k in range(20):
+        b.odom.pose = (x, y, math.radians(20 * (k + 1)))
+        b.vision.ver()
+        b.paso()
+
+
+class TestCicloDeConos(unittest.TestCase):
+    def test_por_defecto_al_llegar_retrocede(self):
+        b = nuevo()
+        mirar(b, (0.32, 0.0))
+        self.assertEqual(b.estado, "RETROCEDER")
+
+    def test_con_uno_se_queda_en_el_primero(self):
+        b = nuevo(uno=True)
+        mirar(b, (0.32, 0.0))
+        self.assertEqual(b.estado, "LLEGUE")
+
+    def test_tras_retroceder_se_queda_quieto_mirando(self):
+        b = nuevo()
+        llegar_y_retroceder(b)
+        self.assertEqual(b.estado, "BUSCAR")
+        b.vision.ver()
+        b.paso()
+        self.assertEqual(b.cmd, (0.0, 0.0, 0.0))        # no gira mientras mira
+
+    def test_elige_el_nuevo_mas_cercano_de_los_que_ve(self):
+        b = nuevo()
+        llegar_y_retroceder(b)
+        mirar(b, (2.0, 0.5), (1.2, -0.3), (0.67, 0.0), n=3)   # el 3ro es el ya visitado
+        self.assertEqual(b.estado, "ACERCAR")
+        x, y = b.meta
+        self.assertAlmostEqual(math.hypot(x - b.odom.pose[0], y - b.odom.pose[1]), math.hypot(1.2, 0.3), places=2)
+
+    def test_recorre_varios_y_termina_cuando_no_hay_nuevos(self):
+        b = nuevo()
+        llegar_y_retroceder(b)                          # cono 1
+        b.mirar_hasta = 0.0
+        mirar(b, (0.32, 0.0))                           # cono 2 (otro, delante de la nueva pose)
+        self.assertEqual(b.llegadas, 2)
+        b.odom.pose = (b.odom.pose[0] - 0.40, b.odom.pose[1], 0.0)
+        b.paso()
+        b.mirar_hasta = 0.0
+        dar_vuelta(b)
+        self.assertEqual(b.estado, "TERMINADO")
+        b.paso()
+        self.assertEqual(b.cmd, (0.0, 0.0, 0.0))
+
+    def test_sin_haber_llegado_a_ninguno_no_termina(self):
+        b = nuevo()
+        dar_vuelta(b)
+        self.assertNotEqual(b.estado, "TERMINADO")
 
 
 class TestObstaculos(unittest.TestCase):
