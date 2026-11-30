@@ -293,8 +293,13 @@ class Mando:
         return "%-6s %-12s %-22s" % ("ARMADO" if self.loco.armado else "desarm", modo, mov)
 
 
-AYUDA_TECLAS = ("w/s adelante/atras  a/d izq/der  q/e giro  espacio parar  +/- 1-9 potencia  "
-                "l lazo  m armar  g grabar  z salir")
+AYUDA_TECLAS = """Teclas (escribir en esta terminal, sin Enter):
+  m      ARMAR / desarmar (o el boton del robot). Sin armar no se mueve.
+  w / s  adelante / atras     a / d  izquierda / derecha     q / e  giro izq / der
+         cada tecla prende o apaga ese movimiento (w otra vez = deja de avanzar); se combinan
+  espacio  parar todo         + / -  potencia +-10       1..9  potencia 110..255 PWM
+  l  lazo abierto (PWM) <-> velocidad (V)    g  empezar / terminar pasada    h  esta ayuda    z  salir
+Linea de estado: ARMADO/desarm, potencia, movimiento, pose y el PWM que el ESP32 aplica de verdad."""
 
 
 # ====================================================================== archivos
@@ -549,8 +554,13 @@ def cmd_grabar(args):
                         loco.parar()
                         terminar_pasada(loco, perc, teclas, mando, comandos, tec, reg)
                     continue
+                if k == "h":
+                    print("\n" + AYUDA_TECLAS, flush=True)
+                    continue
                 if k:
                     mando.tecla(k)
+                    if k.lower() in "wsadqe" and not loco.armado:
+                        print("\n!! DESARMADO: el robot no se mueve. Armar con m o con el boton.", flush=True)
                     if grabando:
                         teclas.append((ahora - t0, k, mando.estado().strip()))
                 c = mando.enviar()
@@ -561,9 +571,10 @@ def cmd_grabar(args):
                 if ahora - t_print > 0.25:
                     t_print = ahora
                     p = loco.odometria.pose_odom()
-                    print("\r%s %s pose %5.2f %5.2f %4.0f  pwm %s     " % (
+                    print("\r%s %s pose %5.2f %5.2f %4.0f  ESP32 aplica %s%s     " % (
                         "REC %5.1fs" % (ahora - t0) if grabando else "         ", mando.estado(),
-                        p[0], p[1], math.degrees(p[2]), list(loco.pwm)), end="", flush=True)
+                        p[0], p[1], math.degrees(p[2]), list(loco.pwm),
+                        " (P)" if loco.flags & 32 else ""), end="", flush=True)
                 reg.vaciar()
         finally:
             loco.parar()
