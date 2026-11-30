@@ -1,10 +1,10 @@
 # Estado del robot — documento de traspaso
 
-**Última actualización:** 30 nov 2026, 12:55 (Esteban). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
+**Última actualización:** 30 nov 2026, 17:30 (Esteban). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
 
 Este archivo es el punto de partida para cualquiera del equipo que trabaje con el robot. Dice qué funciona, qué falta, cómo conectarse y qué cuidar. **Cada prueba o cambio se anota aquí** (ver [cómo mantenerlo](#cómo-mantener-este-documento)). El paso a paso de cada prueba está en [`Proyecto_Final/GUIA_PRUEBAS.md`](Proyecto_Final/GUIA_PRUEBAS.md); la arquitectura, el protocolo y el pinout, en [`Proyecto_Final/README.md`](Proyecto_Final/README.md).
 
-**Resumen:** los enlaces USB, la alimentación, el barrido del TF-Luna y el control de las ruedas (con el robot levantado) están verificados. En el piso: detección de conos en la Pi funcionando, radio de rueda calibrado y Sharp/TF calibrados (30 nov). El giro en el sitio no arrancaba a baja velocidad: se subieron los pisos de velocidad. Falta `L_GEOM`, la cámara en el lugar de la prueba y las corridas de navegación (`cruzar_puertas.py` para practicar puertas en cualquier lugar). El cable del servo es intermitente; hay un plan B con sensores fijos que se activa con una línea.
+**Resumen:** los enlaces USB, la alimentación, el barrido del TF-Luna y el control de las ruedas (con el robot levantado) están verificados. En el piso: detección de conos en la Pi funcionando, radio de rueda calibrado y Sharp/TF calibrados (30 nov). El giro en el sitio no arrancaba a baja velocidad: se subieron los pisos de velocidad. Falta `L_GEOM`, la cámara en el lugar de la prueba y las corridas de navegación (`cruzar_puertas.py` para practicar puertas en cualquier lugar). El cable del servo es intermitente; hay un plan B con sensores fijos que se activa con una línea. Para el exterior hay un respaldo sin cámara: `recorrido_manual.py` (grabar empujando y repetir por odometría), probado solo en simulación.
 
 ---
 
@@ -48,6 +48,7 @@ Marcas: ✅ hecho y verificado · 🟡 hecho sin verificar · ⬜ pendiente · �
 ### Navegación y prueba final
 - ✅ Simulador: completa la ruta con barrido y con sensores fijos (una corrida de cada uno; el simulador es idealizado).
 - ⬜ Prueba de puertas en el robot con `cruzar_puertas.py` (sin croquis, sin obstáculos). En simulación cruza 3 puertas seguidas con ruido de cámara, ±5 % de error de odometría y 0–0.3 s de retardo de cámara.
+- ⬜ Respaldo del exterior con `recorrido_manual.py`: marcar con cinta la pose de inicio, grabar ≥ 3 pasadas empujando hasta P3, ajustar y correr. Medir el error al final (cinta métrica) con `--vel 0.20` y con `--vel-grabada`. Probado solo en simulación. No enlazado con `robot.py`.
 - ⬜ Corridas reales por tramos con `robot.py`: recta con una puerta, una puerta con obstáculo, estacionar en el ArUco.
 - ⛔ Posiciones reales de las puertas en `mapa.py`: el croquis no está a escala y todo lo que no tiene cota está ESTIMADO.
 - ⛔ Lado real del ArUco (`ARUCO_LADO_M` = 0.10, estimado de la foto), su altura y si está en pared o en piso.
@@ -80,6 +81,10 @@ Marcas: ✅ hecho y verificado · 🟡 hecho sin verificar · ⬜ pendiente · �
 | Velocidades | crucero 0.20 m/s, cruce 0.15, aproximación 0.15, giro máx. 120 °/s, rueda máx. 120 RPM | `config.py` |
 | Pisos de velocidad | rueda ≥ 0.15 m/s (~47 RPM) al avanzar, ≥ 0.30 m/s (~94 RPM) al girar; comandos menores se escalan | `config.py` (`V_RUEDA_MIN`, `V_RUEDA_MIN_GIRO`) |
 | Feedforward | curva de mantenimiento 95..255 PWM + impulso de arranque por rueda | `locomocion.ino` |
+
+### Plan C: exterior por recorrido grabado
+
+Si la cámara o la búsqueda de conos fallan afuera: `recorrido_manual.py` repite una trayectoria grabada empujando el robot desde la marca de inicio (promedio de varias pasadas, seguida en lazo cerrado con la odometría). La pose de inicio debe marcarse con cinta (posición y rumbo). Pasadas en `Proyecto_Final/recorridos/` de la Pi (no se suben a git). Termina detenido al final de lo grabado; enlazar con `robot.py` está pendiente.
 
 ### Plan B: sensores fijos
 
@@ -150,6 +155,7 @@ Para forzar el hotspot aunque haya red: `sudo nmcli con up robot-ap`. Si en alg�
 | `python3 cruzar_puertas.py --alto-cono 0.185` | prueba genérica en cualquier lugar: busca una puerta, la cruza, busca la siguiente adelante o a los lados (±100°) y se detiene si no hay más. Visor en `:8080` |
 | `python3 robot.py` | programa de la prueba: espera el botón |
 | `python3 robot.py --sim` | simulador completo en cualquier PC |
+| `python3 recorrido_manual.py` | respaldo del exterior: menú grabar (empujando) / ajustar / correr / listar / borrar / terminar. Detalle en `Proyecto_Final/README.md` |
 
 Para copiar un zip a la laptop (PowerShell): `scp fede@<IP o robo-pi-5.local>:~/Robot_Movil_Autonomo/Proyecto_Final/registros/<carpeta>.zip $HOME\Downloads\`.
 
@@ -216,6 +222,7 @@ Después de cada prueba o cambio:
 Lo más reciente arriba.
 
 ### 30 nov 2026 (Esteban)
+- **17:30, respaldo del exterior: `recorrido_manual.py`.** Graba pasadas empujando el robot desarmado (el firmware sigue mandando `L` con los conteos; desarmado deja los motores libres, sin tocar el firmware). El botón marca inicio/fin. El ajuste promedia por longitud de arco y descarta pasadas alejadas, y la repetición sigue la trayectoria por odometría (persecución de punto + rumbo grabado). `sim.py` ahora acepta `A,0/1`. Simulación con 3 pasadas de 8.5 m empujadas a ~0.33 m/s: final por odometría a 2 cm del objetivo. El final real quedó a ~25 cm a 0.20 m/s (la deriva del simulador depende del tiempo) y coincidió con `--vel-grabada`. Tests en `pruebas/test_recorrido_manual.py`. Sin probar en el robot.
 - **17:35, visor revisado:** estado Guardado / SIN GUARDAR siempre correcto (incluye la cámara; perfil nuevo = sin guardar hasta Guardar), eliminar perfil, "Descartar cambios" restaura color y cámara, mensajes que caducan a los 12 s, diagnóstico corto en color (verde PUERTA / amarillo conos / rojo nada), máscara con los conos aceptados en verde, línea "robot.py usa ..." que avisa si falta un perfil. Auto: mismo algoritmo, pero espera 3 cuadros nuevos tras cada cambio de exposición (antes 0.4 s fijos: a veces medía un cuadro viejo, por eso tomaba varios intentos). Tests en `pruebas/test_visor.py`.
 - **16:45:** en el recorrido real el robot se detuvo después de P1. Causa probable: obstáculos activos afuera y los IR (Sharp, KY-032) saturados por el sol dan obstáculos falsos (la falda frena a cero). Ahora `OBSTACULOS_DESDE_PUERTA = "P3"`: afuera no frena, no esquiva, el TF queda al frente y el IR frontal se apaga; se activan al cruzar P3. RUTA avanza por odometría al punto del croquis y, a menos de 4 m de la puerta, oscila el rumbo ±30° (periodo 5 s) para buscar conos sin detenerse; si los ve, ALINEAR. Las cajas sorpresa del simulador quedaron solo dentro del aula (afuera no hay obstáculos). Simulación completa: FIN en 165 s. El botón Auto del visor volvió a la versión de las 16:20 (la de "todos los recuadros" empeoraba la calibración en el robot).
 - **16:20:** el visor guardaba en el perfil del selector ("general") aunque se abriera con `--perfil aula` (el selector no mostraba perfiles aún no guardados): corregido, y probablemente `general` quedó con la última calibración (la de afuera). Visor reorganizado: perfil + "Nuevo perfil", tres pasos (empezar de cero → Auto → Guardar en <perfil>), estado guardado / sin guardar, controles de cámara principales a la vista y el resto plegado. `robot.py` abre el mismo visor en `:8080` mientras corre (`--sin-visor` para no abrirlo). Detección: un cono también se acepta si sus lados tienen la inclinación de un cono (ancho/alto ≈ 0.48, igual a cualquier distancia), lo que reconoce conos parciales; un cono cortado abajo se ubica extrapolando esa inclinación hasta la punta (Ø 2.5 cm).

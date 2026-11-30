@@ -111,6 +111,8 @@ class Mundo:
             self.t_cmd = time.monotonic()
         elif partes[0] == "X":
             self.cmd = [0.0, 0.0, 0.0]
+        elif partes[0] == "A" and len(partes) > 1:
+            self.armado = partes[1] == "1"
         elif partes[0] == "?":
             self.puerto_loco.entregar(P.armar("I", "LOCO", "sim"))
 
