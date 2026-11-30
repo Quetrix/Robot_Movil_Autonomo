@@ -72,6 +72,19 @@ def usar_perfil(cfg, nombre):
     return True
 
 
+def eliminar_perfil(cfg, nombre):
+    """Quita el perfil del archivo. False si no estaba guardado."""
+    if nombre not in cfg.get("perfiles", {}):
+        return False
+    del cfg["perfiles"][nombre]
+    disco = json.loads(RUTA_CONFIG.read_text(encoding="utf-8")) if RUTA_CONFIG.exists() else {}
+    disco.setdefault("perfiles", {}).pop(nombre, None)
+    if disco.get("perfil") == nombre:
+        disco["perfil"] = next(iter(disco["perfiles"]), "general")
+    RUTA_CONFIG.write_text(json.dumps(disco, indent=2), encoding="utf-8")
+    return True
+
+
 def guardar_config(cfg, perfil=None):
     """Escribe config_conos.json. Con perfil, el rango actual se guarda con ese nombre (lo crea si
     no existe) y queda como activo; sin perfil, en el perfil activo."""

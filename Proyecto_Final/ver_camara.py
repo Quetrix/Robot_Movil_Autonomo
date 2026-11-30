@@ -12,13 +12,10 @@ entre los dos conos de una puerta, y el cuadro del ArUco con su ID y distancia.
 Paginas:  /  (video + botones)   /video  (stream)   /mascara  (que pixeles cuenta como naranja)
           /foto  (una foto limpia para guardar)
 
-CALIBRAR (un perfil por zona de luz: robot.py usa "exterior" en P1-P3 y "aula" en P4, P5 y el ArUco):
-    1. Elige el perfil arriba, o escribe un nombre en "Nuevo perfil" y "Crear".
-    2. "1. Empezar de cero", arrastra un recuadro sobre el cuerpo naranja de un cono y "2. Auto":
-       pone la exposicion en manual, busca la que deja mas naranja sin quemar y calcula el color.
-       Si falta algun cono, arrastra otro recuadro sobre el (amplia el rango).
-    3. La linea amarilla debe decir "2 conos ... PUERTA". "3. Guardar en <perfil>".
-    El estado (guardado / CAMBIOS SIN GUARDAR) esta junto al selector de perfil.
+CALIBRAR: un perfil por zona de luz (robot.py los elige segun la puerta: config.PERFIL_POR_PUERTA).
+    Elegir o crear el perfil -> "1. Empezar de cero" -> recuadro sobre el cuerpo de un cono -> "2. Auto"
+    (exposicion manual que deja mas naranja sin quemar + color del recuadro) -> recuadro sobre cada
+    cono que falte -> la linea de diagnostico en verde con PUERTA -> "3. Guardar".
     Tambien se abre con robot.py corriendo (misma pagina, puerto 8080).
     Requiere v4l2-ctl en la Pi para la camara: sudo apt install v4l-utils.
 
@@ -47,56 +44,54 @@ import cv2
 import vision as V
 
 PAGINA = r"""<!doctype html><html><head><meta charset="utf-8"><title>Camara del robot</title>
-<style>body{background:#111;color:#ddd;font-family:sans-serif;margin:0;padding:10px}
-h3{margin:4px 0;text-align:center}button{background:#222;color:#9cf;border:1px solid #555;padding:6px 12px;cursor:pointer;font-size:15px;margin:2px}
-button.p{background:#14385a;color:#fff;font-weight:bold}select,input{background:#222;color:#ddd;border:1px solid #555;font-size:15px;padding:3px}
-.caja{background:#1b1b1b;border:1px solid #444;padding:8px 12px;margin:6px auto;max-width:1150px}
-#diag{font-family:monospace;color:#ff6;font-size:15px;margin:6px 0}#msg{font-family:monospace;color:#9f9;font-size:13px}
-#aviso{font-family:monospace;color:#f88;font-size:13px}#cuerpo{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;align-items:flex-start}
+<style>body{background:#111;color:#ddd;font-family:sans-serif;margin:0;padding:8px}
+button{background:#222;color:#9cf;border:1px solid #555;padding:6px 12px;cursor:pointer;font-size:15px;margin:2px}
+button.p{background:#14385a;color:#fff;font-weight:bold}button.r{color:#f99}select,input{background:#222;color:#ddd;border:1px solid #555;font-size:15px;padding:3px}
+.caja{background:#1b1b1b;border:1px solid #444;padding:8px 12px;margin:6px auto;max-width:1180px}
+#diag{font-family:monospace;font-size:17px;margin:6px 0}#aviso{font-family:monospace;color:#f88;font-size:13px}
+#msg{font-family:monospace;color:#9f9;font-size:13px;min-height:16px}#cuerpo{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;align-items:flex-start}
 img{max-width:100%;border:1px solid #444;cursor:crosshair;display:block}.f{margin:6px 0;font-size:14px}.f input[type=range]{width:100%}
-.f b{float:right;color:#9f9;font-family:monospace}#lado{min-width:270px;max-width:330px}details{margin-top:6px}summary{cursor:pointer;color:#9cf}
-.paso{color:#aaa;font-size:13px}#est{font-weight:bold}</style></head><body>
-<h3>Camara del robot</h3>
-<div class="caja">Perfil de luz: <select id="perfil" onchange="usar()"></select> <span id="est"></span>
-&nbsp;&nbsp; Nuevo perfil: <input id="nuevo" size="12" placeholder="ej. exterior"><button onclick="crear()">Crear</button>
-<div class="paso">Un perfil por zona de luz. robot.py usa <b>exterior</b> en P1-P3 y <b>aula</b> en P4, P5 y el ArUco (config.PERFIL_POR_PUERTA).</div></div>
-<div class="caja"><b>Calibrar el perfil seleccionado:</b>
-<button onclick="llamar('/cero')">1. Empezar de cero</button>
-<span class="paso">&rarr; arrastra un recuadro sobre el cuerpo naranja de un cono &rarr;</span>
-<button class="p" onclick="auto()">2. Auto (exposicion + color)</button>
-<span class="paso">&rarr; si falta un cono, arrastra otro recuadro sobre el &rarr;</span>
-<button class="p" id="bguardar" onclick="guardar()">3. Guardar</button>
-<button onclick="llamar('/deshacer')">Deshacer recuadro</button><button onclick="llamar('/borrar')">Descartar cambios</button>
+.f b{float:right;color:#9f9;font-family:monospace}#lado{min-width:270px;max-width:330px}details{margin-top:8px}summary{cursor:pointer;color:#9cf}
+.g{color:#999;font-size:13px}#est{font-weight:bold;padding:2px 8px;border-radius:4px}</style></head><body>
+<div class="caja">Perfil: <select id="perfil" onchange="usar()"></select> <span id="est"></span>
+<button class="r" onclick="eliminar()">Eliminar perfil</button>
+&nbsp; <input id="nuevo" size="12" placeholder="nombre nuevo"><button onclick="crear()">Crear perfil</button>
+<div class="g" id="robot"></div></div>
+<div class="caja"><button onclick="llamar('/cero')">1. Empezar de cero</button>
+<span class="g">&rarr; arrastra un recuadro sobre el cuerpo naranja de un cono &rarr;</span>
+<button class="p" onclick="auto()">2. Auto</button>
+<span class="g">&rarr; otro recuadro sobre cada cono que falte &rarr;</span>
+<button class="p" id="bguardar" onclick="llamar('/guardar')">3. Guardar</button>
+&nbsp;<button onclick="llamar('/deshacer')">Deshacer recuadro</button><button onclick="llamar('/descartar');setTimeout(cargarCtrls,400)">Descartar cambios</button>
 <div id="diag">...</div><div id="aviso"></div><div id="msg"></div></div>
-<div id="cuerpo"><div><div style="margin-bottom:4px"><button onclick="modo('video')">Video</button><button onclick="modo('mascara')">Mascara de color</button>
-<a href="/foto" download="foto_robot.jpg" style="color:#9cf">Descargar foto</a>
-<span class="paso">Mascara: cada cono blanco y separado, el resto negro.</span></div>
-<div style="position:relative;display:inline-block"><img id="v" src="/video" draggable="false"><div id="sel" style="position:absolute;border:2px dashed #0ff;display:none;pointer-events:none"></div></div>
-<div class="paso">Verde: cono (distancia, rumbo) &middot; numero entre dos conos: separacion medida entre centros (verde = puerta posible) &middot; amarillo: puerta &middot; "?" celeste: mancha del color sin forma de cono &middot; magenta: ArUco</div></div>
-<div id="lado" class="caja"><b>Camara</b> <span class="paso">(se guarda con el perfil)</span><div id="ctrls">...</div>
-<details><summary>Mas controles de camara</summary><div id="ctrls2"></div></details>
-<button onclick="llamar('/auto');setTimeout(cargarCtrls,300)">Camara en automatico</button>
-<div class="paso">Sol: exposicion manual baja, el naranja no debe verse blanco. Poca luz: subir exposicion o ganancia.</div>
-<details><summary>Ajuste fino del color (HSV)</summary>
+<div id="cuerpo"><div><div style="margin-bottom:4px"><button id="bv" onclick="modo('video')">Video</button><button id="bm" onclick="modo('mascara')">Mascara</button>
+<a href="/foto" download="foto_robot.jpg" style="color:#9cf">Foto</a>
+<span class="g">Mascara: blanco = color del perfil; verde = lo que se acepta como cono.</span></div>
+<div style="position:relative;display:inline-block"><img id="v" src="/video" draggable="false"><div id="sel" style="position:absolute;border:2px dashed #0ff;display:none;pointer-events:none"></div></div></div>
+<div id="lado" class="caja"><b>Camara</b><div id="ctrls">...</div>
+<details><summary>Mas controles</summary><div id="ctrls2"></div></details>
+<button onclick="llamar('/auto');setTimeout(cargarCtrls,400)">Camara en automatico</button>
+<details><summary>Color (HSV) a mano</summary>
 <div class="f">H min <b id="vh0"></b><input type="range" id="h0" min="0" max="179"></div>
 <div class="f">H max <b id="vh1"></b><input type="range" id="h1" min="0" max="179"></div>
 <div class="f">S min <b id="vs0"></b><input type="range" id="s0" min="0" max="255"></div>
 <div class="f">S max <b id="vs1"></b><input type="range" id="s1" min="0" max="255"></div>
 <div class="f">V min <b id="vv0"></b><input type="range" id="v0" min="0" max="255"></div>
 <div class="f">V max <b id="vv1"></b><input type="range" id="v1" min="0" max="255"></div>
-<div class="paso">Si H min &gt; H max el rango cruza el rojo (ej. 170 a 10).</div></details>
-<details><summary>Conos</summary><div class="f">Alto del cono <input id="alto" size="5"> m</div>
-<div class="f">Espacio libre entre conos <input id="sep" size="5"> m</div><button onclick="ajustes()">Aplicar</button></details>
+<div class="g">H min &gt; H max: el rango cruza el rojo (ej. 170 a 10).</div></details>
+<details><summary>Conos</summary><div class="f">Alto <input id="alto" size="5"> m</div>
+<div class="f">Espacio libre en la puerta <input id="sep" size="5"> m</div><button onclick="ajustes()">Aplicar</button>
+<div class="g" id="conos"></div></details>
 </div></div>
 <script>
 var PRINC=['auto_exposure','exposure_time_absolute','exposure_absolute','gain','brightness'];
 function $(i){return document.getElementById(i);}
-function modo(m){$('v').src='/'+m+'?'+Date.now();}
-function llamar(u){fetch(u).then(function(r){return r.json();}).then(mostrar);}
-function usar(){llamar('/perfil?nombre='+encodeURIComponent($('perfil').value));setTimeout(cargarCtrls,400);}
+function modo(m){$('v').src='/'+m+'?'+Date.now();$('bv').className=m=='video'?'p':'';$('bm').className=m=='mascara'?'p':'';}
+function llamar(u){return fetch(u).then(function(r){return r.json();}).then(mostrar);}
+function usar(){llamar('/perfil?nombre='+encodeURIComponent($('perfil').value)).then(cargarCtrls);}
 function crear(){var n=$('nuevo').value.trim();if(!n)return;$('nuevo').value='';llamar('/nuevo?nombre='+encodeURIComponent(n));}
-function guardar(){fetch('/guardar').then(function(r){return r.json();}).then(mostrar);}
-function auto(){$('diag').textContent='calibrando exposicion y color (unos segundos)...';llamar('/autocal');setTimeout(cargarCtrls,600);}
+function eliminar(){var n=$('perfil').value;if(confirm('Eliminar el perfil "'+n+'" del archivo?'))llamar('/eliminar?nombre='+encodeURIComponent(n)).then(cargarCtrls);}
+function auto(){$('diag').textContent='Auto: probando exposiciones (unos segundos)...';llamar('/autocal').then(cargarCtrls);}
 function ajustes(){llamar('/ajustes?alto='+$('alto').value+'&sep='+$('sep').value);}
 var img=$('v'),sel=$('sel'),p0=null;
 function pos(e){var r=img.getBoundingClientRect();
@@ -121,27 +116,27 @@ function mostrar(j,noSliders){
     ids.forEach(function(i,k){$(i).value=v[k];});etiquetas();}
   var lista=j.perfiles.join(',')+'|'+j.perfil;
   if(lista!=vistos){vistos=lista;var sp=$('perfil');sp.innerHTML='';j.perfiles.forEach(function(n){
-    var o=document.createElement('option');o.value=n;o.textContent=n+(j.guardados.indexOf(n)<0?' (nuevo, sin guardar)':'');
-    if(n==j.perfil)o.selected=true;sp.appendChild(o);});}
-  $('est').textContent=j.sin_guardar?'CAMBIOS SIN GUARDAR':'guardado';$('est').style.color=j.sin_guardar?'#f88':'#9f9';
-  $('bguardar').textContent='3. Guardar en "'+j.perfil+'"';
+    var o=document.createElement('option');o.value=o.textContent=n;if(n==j.perfil)o.selected=true;sp.appendChild(o);});}
+  $('est').textContent=j.sin_guardar?'SIN GUARDAR':'Guardado';$('est').style.background=j.sin_guardar?'#7a1f1f':'#1f5a2a';
+  $('bguardar').textContent='3. Guardar en "'+j.perfil+'"';$('robot').textContent=j.robot;
   if(document.activeElement!==$('alto'))$('alto').value=j.alto_cono;if(document.activeElement!==$('sep'))$('sep').value=j.separacion;
-  $('diag').textContent=j.diagnostico;$('aviso').textContent=j.avisos;
-  $('msg').textContent='HSV '+JSON.stringify(j.hsv_min)+' a '+JSON.stringify(j.hsv_max)+'  |  manchas sin forma de cono: '+j.manchas+(j.mensaje?'  |  '+j.mensaje:'');}
+  $('conos').textContent=j.conos_info;
+  $('diag').textContent=j.diagnostico;$('diag').style.color=j.puerta?'#6f6':(j.conos?'#ff6':'#f88');
+  $('aviso').textContent=j.avisos;$('msg').textContent=j.mensaje;}
 function control(n,c,v){var div=document.createElement('div');div.className='f';var t=n.replace(/_/g,' ');
   if(c.tipo=='menu'||c.tipo=='bool'){var op=c.tipo=='bool'?{0:'no',1:'si'}:c.opciones,s=document.createElement('select');
     Object.keys(op).forEach(function(k){var o=document.createElement('option');o.value=k;o.textContent=op[k];if(k==v)o.selected=true;s.appendChild(o);});
     s.onchange=function(){ctrl(n,s.value);};div.textContent=t+' ';div.appendChild(s);}
   else{var r=document.createElement('input'),b=document.createElement('b');r.type='range';r.min=c.min;r.max=c.max;r.step=c.step||1;r.value=v;b.textContent=v;
     r.oninput=function(){b.textContent=r.value;};r.onchange=function(){ctrl(n,r.value);};
-    div.textContent=t+(c.inactivo?' (inactivo: exposicion automatica activa)':'');div.appendChild(b);div.appendChild(r);}
+    div.textContent=t+(c.inactivo?' (pon auto exposure en Manual)':'');div.appendChild(b);div.appendChild(r);}
   return div;}
 function cargarCtrls(){fetch('/controles').then(function(r){return r.json();}).then(function(j){$('ctrls').innerHTML='';$('ctrls2').innerHTML='';
   if(j.error){$('ctrls').textContent=j.error;return;}
   Object.keys(j.controles).forEach(function(n){var c=j.controles[n],v=(n in j.perfil)?j.perfil[n]:c.value;
     (PRINC.indexOf(n)>=0?$('ctrls'):$('ctrls2')).appendChild(control(n,c,v));});});}
-function ctrl(n,v){fetch('/control?nombre='+n+'&valor='+v).then(function(r){return r.json();}).then(function(j){mostrar(j);setTimeout(cargarCtrls,200);});}
-cargarCtrls();setInterval(function(){fetch('/estado').then(function(r){return r.json();}).then(mostrar);},1000);
+function ctrl(n,v){llamar('/control?nombre='+n+'&valor='+v).then(function(){setTimeout(cargarCtrls,200);});}
+cargarCtrls();modo('video');setInterval(function(){fetch('/estado').then(function(r){return r.json();}).then(mostrar);},1000);
 </script></body></html>"""
 
 
@@ -197,22 +192,19 @@ def componer(cuadro, resultado, fps, extra=""):
 
 
 def diagnostico(conos, puerta, cfg):
-    """Una linea que explica por que hay o no hay puerta."""
-    sep_ok = V.config.CONO_SEPARACION_M
-    tol = V.config.CONO_SEPARACION_TOL_M
-    base = "alto cono %.3f m, conos a %.2f+-%.2f m entre centros (50 cm libres)" % (cfg["alto_cono_m"], sep_ok, tol)
+    """Una linea: que ve y por que hay o no hay puerta."""
     if not conos:
-        return "0 conos: el color no los separa del fondo (revisa la Mascara y calibra el perfil)  [%s]" % base
-    lista = ", ".join("%.2f m%s" % (c["dist"], " (cortado)" if c.get("cortado") else "") for c in conos)
-    if len(conos) == 1:
-        return "1 cono a %s: el otro no pasa el color o la forma (en la Mascara, se ve? esta pegado a otra mancha?)  [%s]" % (lista, base)
+        return "0 conos: el color no los separa del fondo. Mira la Mascara y calibra."
+    lista = ", ".join("%.2f m" % c["dist"] for c in conos)
     if puerta:
-        return "%d conos (%s) -> PUERTA a %.2f m  [%s]" % (len(conos), lista, puerta[3], base)
-    seps = sorted(math.hypot(a["xr"] - b["xr"], a["yr"] - b["yr"])
-                  for i, a in enumerate(conos) for b in conos[i + 1:])
-    return ("%d conos (%s) sin puerta: separaciones medidas %s, se esperaba %.2f+-%.2f. Si todas salen "
-            "escaladas por igual, el alto de cono esta mal; si no, revisa donde estan los conos  [%s]" % (
-                len(conos), lista, ", ".join("%.2f" % s for s in seps[:4]), sep_ok, tol, base))
+        return "PUERTA a %.2f m  (%d conos: %s)" % (puerta[3], len(conos), lista)
+    if len(conos) == 1:
+        return "1 cono (%s): falta el otro. En la Mascara: no aparece (color) o esta pegado a otra mancha (forma)." % lista
+    seps = sorted(math.hypot(a["xr"] - b["xr"], a["yr"] - b["yr"]) for i, a in enumerate(conos) for b in conos[i + 1:])
+    lo = V.config.CONO_SEPARACION_M - V.config.CONO_SEPARACION_TOL_M
+    hi = V.config.CONO_SEPARACION_M + V.config.CONO_SEPARACION_TOL_M
+    return "%d conos (%s) sin puerta: separacion medida %s m, se acepta %.2f a %.2f m entre centros." % (
+        len(conos), lista, " / ".join("%.2f" % x for x in seps[:3]), lo, hi)
 
 
 def rango_incluye_rosado(hmin, hmax):
@@ -222,9 +214,11 @@ def rango_incluye_rosado(hmin, hmax):
     return any(dentro(h) for h in (145, 155, 165))
 
 
-def componer_mascara(cuadro, cfg):
+def componer_mascara(cuadro, cfg, conos=()):
     m = V.mascara_naranja(cuadro, cfg)
     img = cv2.cvtColor(m, cv2.COLOR_GRAY2BGR)
+    for c in conos:                                   # lo que se acepta como cono
+        cv2.rectangle(img, (c["x"], c["y"]), (c["x"] + c["w"], c["y"] + c["h"]), (0, 220, 0), 2)
     pct = 100.0 * cv2.countNonZero(m) / m.size
     cv2.rectangle(img, (0, 0), (img.shape[1], 30), (0, 0, 0), -1)
     cv2.putText(img, "naranja: %.1f %% de la imagen" % pct, (8, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 1, cv2.LINE_AA)
@@ -269,12 +263,34 @@ class Servidor:
         self.espera = 1.0 / fps_maximo
         self.muestras = []                                  # (h, s, v) de cada clic
         self.original = (list(vision.cfg["hsv_min"]), list(vision.cfg["hsv_max"]))
-        self.mensaje = ""
+        self._msg, self._t_msg = "", 0.0
         self.extra = ""                                     # texto de estado extra (lo pone buscar_conos.py)
         self.manual = False                                 # ajustado con sliders
         self.pila = []                                      # cuantas muestras aporto cada seleccion
         self.ultima_caja = None                             # (xa, ya, xb, yb) del ultimo recuadro
         self._lock = threading.Lock()
+
+    @property
+    def mensaje(self):
+        """El ultimo mensaje se muestra 12 s y desaparece (no queda texto viejo en pantalla)."""
+        return self._msg if time.monotonic() - self._t_msg < 12 else ""
+
+    @mensaje.setter
+    def mensaje(self, texto):
+        self._msg, self._t_msg = texto, time.monotonic()
+
+    def _guardado(self):
+        """Perfil tal como esta en el archivo, o None si nunca se guardo."""
+        return self.v.cfg["perfiles"].get(self.v.cfg["perfil"])
+
+    def _esperar_cuadros(self, n=3, limite=1.5):
+        """Espera n cuadros nuevos de la vision (tras cambiar la exposicion, los primeros traen la
+        anterior). Antes se esperaba 0.4 s fijos y a veces se media un cuadro viejo."""
+        t, vistos, t0 = self.v.resultado["t"], 0, time.monotonic()
+        while vistos < n and time.monotonic() - t0 < limite:
+            time.sleep(0.02)
+            if self.v.resultado["t"] != t:
+                t, vistos = self.v.resultado["t"], vistos + 1
 
     # ---- calibracion de color por clics (x, y normalizados 0..1 sobre la imagen)
     def estado(self):
@@ -287,14 +303,21 @@ class Servidor:
             avisos.append("el rango incluye rosado/magenta (la base de los conos puede unirlos)")
         if cfg["hsv_min"][2] >= 220:
             avisos.append("V min >= 220: solo pasa lo mas brillante del cono; usa Auto para bajar la exposicion")
-        guardado = cfg["perfiles"].get(cfg["perfil"], {})
+        guardado = self._guardado()
+        sin_guardar = (guardado is None or guardado.get("hsv_min") != cfg["hsv_min"] or guardado.get("hsv_max") != cfg["hsv_max"]
+                       or guardado.get("controles", {}) != cfg.get("controles", {}))
+        usa = {}
+        for p, nombre in V.config.PERFIL_POR_PUERTA.items():
+            usa.setdefault(nombre, []).append(p)
+        robot = "robot.py usa: " + "; ".join("%s en %s%s" % (n, ", ".join(ps), "" if n in cfg["perfiles"] else " (NO EXISTE)")
+                                              for n, ps in usa.items())
         return {"hsv_min": cfg["hsv_min"], "hsv_max": cfg["hsv_max"], "clics": len(self.muestras), "selecciones": len(self.pila),
                 "conos": len(r["conos"]), "puerta": bool(r["puerta"]), "mensaje": self.mensaje,
                 "avisos": ("OJO: " + " | ".join(avisos)) if avisos else "",
                 "perfil": cfg["perfil"], "perfiles": sorted(set(cfg["perfiles"]) | {cfg["perfil"]}),
-                "guardados": sorted(cfg["perfiles"]),
-                "sin_guardar": (guardado.get("hsv_min") != cfg["hsv_min"] or guardado.get("hsv_max") != cfg["hsv_max"]
-                                or guardado.get("controles", {}) != cfg.get("controles", {})),
+                "guardados": sorted(cfg["perfiles"]), "sin_guardar": sin_guardar, "robot": robot,
+                "conos_info": "Se acepta como puerta: %.2f a %.2f m entre centros (alto y espacio son para todos los perfiles)." % (
+                    V.config.CONO_SEPARACION_M - V.config.CONO_SEPARACION_TOL_M, V.config.CONO_SEPARACION_M + V.config.CONO_SEPARACION_TOL_M),
                 "alto_cono": cfg["alto_cono_m"], "separacion": round(V.config.CONO_SEPARACION_M - V.config.CONO_BASE_M, 3),
                 "manchas": len(r.get("manchas", [])),
                 "diagnostico": diagnostico(r["conos"], r["puerta"], cfg)}
@@ -331,6 +354,28 @@ class Servidor:
         self.mensaje = "rango vacio: arrastra un recuadro sobre el cuerpo naranja de cada cono"
         return self.estado()
 
+    def descartar(self):
+        """Vuelve al perfil tal como esta guardado: color Y camara."""
+        if self._guardado() is None:
+            self.mensaje = "este perfil todavia no esta guardado: no hay a que volver"
+            return self.estado()
+        return self.usar(self.v.cfg["perfil"], "cambios descartados")
+
+    def eliminar(self, nombre):
+        with self._lock:
+            ok = V.eliminar_perfil(self.v.cfg, nombre)
+        if not ok:
+            self.mensaje = "'%s' no estaba guardado" % nombre
+            if self.v.cfg["perfil"] == nombre and self.v.cfg["perfiles"]:
+                return self.usar(next(iter(sorted(self.v.cfg["perfiles"]))), "perfil sin guardar quitado")
+            return self.estado()
+        if self.v.cfg["perfil"] == nombre:
+            if self.v.cfg["perfiles"]:
+                return self.usar(next(iter(sorted(self.v.cfg["perfiles"]))), "perfil '%s' eliminado" % nombre)
+            self.v.cfg["perfil"] = "general"
+        self.mensaje = "perfil '%s' eliminado" % nombre
+        return self.estado()
+
     def nuevo(self, nombre):
         """Perfil nuevo con el rango y la camara actuales; queda sin guardar hasta "Guardar"."""
         nombre = "".join(ch for ch in nombre.strip() if ch.isalnum() or ch in "_-")[:30]
@@ -338,17 +383,18 @@ class Servidor:
             self.mensaje = "nombre vacio"
         else:
             self.v.cfg["perfil"] = nombre
-            self.mensaje = "perfil '%s' creado: calibra y pulsa Guardar" % nombre
+            self.muestras, self.pila = [], []
+            self.mensaje = "perfil '%s' (sin guardar): calibra y pulsa Guardar" % nombre
         return self.estado()
 
-    def usar(self, nombre):
+    def usar(self, nombre, texto=None):
         with self._lock:
             ok = V.usar_perfil(self.v.cfg, nombre)
             if ok and self.v.cfg.get("controles"):
                 V.fijar_controles(self.v.indice, self.v.cfg["controles"])
             self.muestras, self.pila, self.manual = [], [], False
             self.original = (list(self.v.cfg["hsv_min"]), list(self.v.cfg["hsv_max"]))
-        self.mensaje = ("usando perfil " + nombre) if ok else ("no existe el perfil " + nombre)
+        self.mensaje = (texto or ("perfil " + nombre)) if ok else ("no existe el perfil " + nombre)
         return self.estado()
 
     def ajustes(self, alto, sep):
@@ -356,8 +402,8 @@ class Servidor:
             self.v.cfg["alto_cono_m"] = alto
         if 0.1 <= sep <= 2.0:                              # espacio libre -> entre centros
             V.config.CONO_SEPARACION_M = sep + V.config.CONO_BASE_M
-        self.mensaje = "alto %.3f m (se guarda con el perfil), separacion %.2f m (solo en esta sesion; fija en config.py)" % (
-            self.v.cfg["alto_cono_m"], V.config.CONO_SEPARACION_M)
+        self.mensaje = "alto %.3f m (se guarda al Guardar), espacio libre %.2f m (solo esta sesion; el fijo esta en config.py)" % (
+            self.v.cfg["alto_cono_m"], V.config.CONO_SEPARACION_M - V.config.CONO_BASE_M)
         return self.estado()
 
     def clic(self, xn, yn):
@@ -372,7 +418,7 @@ class Servidor:
         with self._lock:
             self.muestras.append((h, sat, val))
             self.pila.append(1)
-            self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = rango_hsv(self.muestras, 4, 8, 15)
+            self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = rango_hsv(self.muestras, 5, 12, 25)
         self.mensaje = "clic en (%d,%d): H=%d S=%d V=%d" % (x, y, h, sat, val)
         return self.estado()
 
@@ -403,7 +449,7 @@ class Servidor:
 
         def puntaje(e):
             V.fijar_controles(self.v.indice, {nombre_exp: e})
-            time.sleep(0.4)                     # que lleguen cuadros con la exposicion nueva
+            self._esperar_cuadros(3)            # que lleguen cuadros con la exposicion nueva
             cuadro = self.v.ultimo_cuadro
             xa, ya, xb, yb = self.ultima_caja
             hsv = cv2.cvtColor(cuadro[ya:yb + 1, xa:xb + 1], cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(int)
@@ -423,15 +469,14 @@ class Servidor:
             self.mensaje = "no encontre naranja en el recuadro con ninguna exposicion: encierra solo el cuerpo del cono"
             return self.estado()
         V.fijar_controles(self.v.indice, {nombre_exp: mejor})
-        time.sleep(0.4)
+        self._esperar_cuadros(3)
         self.v.cfg["controles"] = dict(fijos, **{nombre_exp: mejor})
         with self._lock:
             self.muestras, self.pila = [], []
         xa, ya, xb, yb = self.ultima_caja
         alto, ancho = self.v.ultimo_cuadro.shape[:2]
         self.caja(xa / ancho, ya / alto, xb / ancho, yb / alto)
-        self.mensaje = "exposicion %s=%d (%d px naranja) y color del recuadro. Revisa la Mascara y guarda en el perfil. %s" % (
-            nombre_exp, mejor, notas[mejor], self.mensaje)
+        self.mensaje = "Auto: exposicion %d. Si falta un cono, arrastra un recuadro sobre el. Luego Guardar." % mejor
         return self.estado()
 
     def caja(self, x0, y0, x1, y1):
@@ -468,7 +513,7 @@ class Servidor:
         with self._lock:
             self.muestras.extend(nuevas)
             self.pila.append(len(nuevas))
-            self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = rango_hsv(self.muestras, 4, 8, 15)
+            self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = rango_hsv(self.muestras, 5, 12, 25)
         self.mensaje = "cono: %d px, H %d-%d S>=%d V>=%d" % (len(px), h_lo, h_hi, s_lo, v_lo)
         return self.estado()
 
@@ -477,7 +522,7 @@ class Servidor:
             if self.pila:
                 del self.muestras[len(self.muestras) - self.pila.pop():]
             if self.muestras:
-                self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = rango_hsv(self.muestras, 4, 8, 15)
+                self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = rango_hsv(self.muestras, 5, 12, 25)
             else:
                 self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = list(self.original[0]), list(self.original[1])
         self.mensaje = "deshecho"
@@ -507,7 +552,7 @@ class Servidor:
         V.guardar_config(self.v.cfg, nombre)
         self.original = (list(self.v.cfg["hsv_min"]), list(self.v.cfg["hsv_max"]))
         self.manual = False
-        self.mensaje = "guardado en el perfil '%s' (config_conos.json)" % nombre
+        self.mensaje = "guardado en '%s'" % nombre
         return self.estado()
 
     def imagen(self, modo):
@@ -518,7 +563,7 @@ class Servidor:
         if modo == "foto":
             return jpeg(cuadro, 92)
         if modo == "mascara":
-            return jpeg(componer_mascara(cuadro, self.v.cfg))
+            return jpeg(componer_mascara(cuadro, self.v.cfg, self.v.resultado["conos"]))
         return jpeg(componer(cuadro, self.v.resultado, self.v.fps, self.extra))
 
     def manejador(self):
@@ -550,9 +595,14 @@ class Servidor:
                     elif ruta in ("/video", "/mascara"):
                         self._stream(ruta[1:])
                     elif ruta in ("/estado", "/clic", "/borrar", "/guardar", "/hsv", "/caja", "/deshacer",
-                                  "/cero", "/perfil", "/ajustes", "/controles", "/control", "/auto", "/autocal", "/nuevo"):
+                                  "/cero", "/perfil", "/ajustes", "/controles", "/control", "/auto", "/autocal", "/nuevo",
+                                  "/descartar", "/eliminar"):
                         q = parse_qs(urlparse(self.path).query)
-                        if ruta == "/nuevo":
+                        if ruta == "/descartar":
+                            est = srv.descartar()
+                        elif ruta == "/eliminar":
+                            est = srv.eliminar(q.get("nombre", [""])[0])
+                        elif ruta == "/nuevo":
                             est = srv.nuevo(q.get("nombre", [""])[0])
                         elif ruta == "/autocal":
                             est = srv.autocalibrar()
