@@ -216,6 +216,12 @@ Después de cada prueba o cambio:
 Lo más reciente arriba.
 
 ### 30 nov 2026 (Esteban)
+- **13:15, `cruzar_puertas.py` ignoraba la puerta de enfrente y terminó contra una pared.** Causas encontradas:
+  1. **Distancia por el plano del piso:** depende de la inclinación de la cámara (12°, nunca medida). Con 2° de error, una puerta de 0.50 m a 2 m se mide de 0.38 o 0.72 m y deja de reconocerse como puerta; a 1 m casi no se nota. Por eso "funcionaba la mitad de las veces". **Cambio en `vision.ubicar_conos`:** con el cono entero en la imagen, la distancia sale de su altura aparente (error proporcional, sin explotar con la distancia); el piso solo si está cortado arriba. Exige `alto_cono_m` correcto: `--alto-cono 0.185` con los conos de práctica.
+  2. **Búsqueda girando a 115 °/s y yendo a la puerta "más cercana" de todo el barrido:** imágenes movidas, retardo de cámara y falsos positivos a los lados ganaban a la puerta de enfrente. **Ahora mira quieto** en 0, ±30, ±60 y ±90° y toma la primera vista con puerta confirmada (3 cuadros): la de enfrente gana.
+  3. **Sin freno:** el TF quieto al frente no se usaba. **Ahora se detiene (BLOQUEADO)** si algo que no es un cono de la puerta queda a < 15 cm en la dirección de avance.
+  4. La cámara a 30 fps (cambio de las 13:00) acorta la exposición máxima a 33 ms; con V ≥ 248 probablemente perdía conos. **Vuelve a 15 fps.**
+  - Diagnóstico nuevo: `vision.csv` (conos, distancias, alto en píxeles y puerta elegida en cada cuadro) y fotos al empezar cada vista, al confirmar y al terminar.
 - **Pi pasada a `main`** (estaba en `final-limpieza`, con `alto_cono_m` 0.18 y el código viejo). Las pruebas de cámara se hacían en un segundo clon, `~/camera-calib`, en la rama `calibracion-y-buscar-conos`.
 - **Cámara:** detección de conos funcionando en la Pi con el visor (`ver_camara.py`, ~14 fps). HSV guardado en `config_conos.json` y subido. Conos de práctica: 18.5 cm de alto (generatriz 19 cm, bases Ø11.5/2.7 cm); los de la prueba miden 23.5 cm.
 - **Sharp y TF-Luna calibrados** (ver checklist 5.6 para dónde queda el archivo).

@@ -52,7 +52,7 @@ SHARP_MEDIANA = 3             # muestras para la mediana de cada Sharp
 CAMARA_INDICE = 0             # /dev/video0 en la Pi; se puede pasar una ruta
 CAMARA_ANCHO, CAMARA_ALTO = 640, 480   # 4:3 = campo vertical completo del IMX219
 CAMARA_FPS = 30
-CAMARA_PROCESAR_HZ = 30       # cuadros por segundo pedidos y analizados (la Pi 5 da abasto; antes 15)
+CAMARA_PROCESAR_HZ = 15       # no subir: a 30 fps la exposicion maxima baja a 33 ms y con el HSV actual (V >= 248) probablemente se pierden conos
 CAMARA_FOV_H_DEG = 60.0       # [MEDIR] calibrar.py camara (objeto de ancho conocido)
 CONO_ALTO_M = 0.235           # medido en los conos de la prueba (26 nov); el enunciado decia ~18 cm
 CONO_SEPARACION_M = 0.50      # puertas de 50 cm

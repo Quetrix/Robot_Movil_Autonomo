@@ -183,10 +183,21 @@ class ModeloCamara:
 
 
 def ubicar_conos(conos, modelo, alto_cono):
-    """Agrega xr, yr (marco robot, m), distancia y rumbo a cada cono."""
+    """Agrega xr, yr (marco robot, m), distancia y rumbo a cada cono.
+
+    Cono entero en la imagen: distancia por su ALTURA aparente (alto_cono * f / h). Su error es
+    proporcional (FOV o alto mal puestos = mismo % en todas las distancias). El plano del piso
+    depende de la inclinacion de la camara y su error crece con la distancia: con 2 grados de
+    error, una puerta de 0.50 m a 2 m se mide de 0.38 o 0.72 m y deja de reconocerse como puerta
+    (30 nov). El piso solo se usa si el cono esta cortado arriba (muy cerca) y su base se ve."""
+    alto_img = modelo.alto
     for c in conos:
         u = c["x"] + c["w"] / 2
-        base = None if c["cortado"] else modelo.al_piso(u, c["y"] + c["h"])
+        base_visible = c["y"] + c["h"] < alto_img - 1
+        punta_visible = c["y"] > 1
+        base = None
+        if not (punta_visible and base_visible) and base_visible:
+            base = modelo.al_piso(u, c["y"] + c["h"])
         if base is not None:
             ang = math.atan2(base[1] - modelo.y0, base[0] - modelo.x0)
             base = (base[0] + 0.05 * math.cos(ang), base[1] + 0.05 * math.sin(ang))  # centro del cono

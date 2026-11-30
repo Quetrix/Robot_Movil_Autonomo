@@ -88,7 +88,7 @@ class Mundo:
         return False
 
 
-def correr(puertas, segundos=150, **kw):
+def correr(puertas, segundos=150, kw_sep=0.5, falda=None, **kw):
     reloj = Reloj()
     CP.time = SimpleNamespace(monotonic=reloj.monotonic)
     m = Mundo(puertas, **kw)
@@ -98,11 +98,8 @@ def correr(puertas, segundos=150, **kw):
     odom = SimpleNamespace(pose_odom=lambda: tuple(m.odom))
     odom_obj = odom
     reg = SimpleNamespace(evento=lambda *a: None)
-    args = CP.argparse.Namespace(
-        separacion=0.5, alcance=4.5, vel=0.30, v_cruce=0.28, w_busqueda=2.0, k_pos=2.0, k_rumbo=2.0,
-        d_aprox=0.45, d_salida=0.35, tol_pos=0.10, tol_rumbo=12.0, barrido=100.0, mirar_s=0.4, d_directa=1.2, confirmar=2, asentar_s=0.25, latencia=0.05, w_medir=30.0,
-        perdido_s=4.0, d_ciego=0.8, radio_cruzada=0.4, alinear_s=25.0, cruzar_s=10.0, sin_avance_s=15.0)
-    cz = CP.Cruzador(loco, perc, vision, odom_obj, reg, args)
+    args = CP.argumentos(["--separacion", str(kw_sep)])
+    cz = CP.Cruzador(loco, perc, vision, odom_obj, reg, args, falda(m) if falda else None)
     cz.verboso = False
     n = 0
     while reloj.t < 100 + segundos:
@@ -120,12 +117,26 @@ def correr(puertas, segundos=150, **kw):
     return cz, m
 
 
+class FaldaPared:
+    """Pared real en x = x_pared (marco mundo), vista por el TF al frente."""
+
+    def __init__(self, m, x_pared=2.0):
+        self.m, self.x = m, x_pared
+
+    def pasillo(self, rumbo, ignorar=(), **kw):
+        x, y, th = self.m.pose
+        d = math.cos(th + rumbo)
+        if d <= 0.05:
+            return math.inf
+        return (self.x - x) / d - config.ROBOT_LARGO_M / 2
+
+
 class TestCruzarPuertas(unittest.TestCase):
     def tearDown(self):
         CP.time = __import__("time")
 
     def test_tres_puertas_y_se_detiene(self):
-        puertas = [(1.6, 0.1, 0), (3.4, 1.0, 40), (4.6, -0.2, -60)]
+        puertas = [(1.6, 0.1, 0), (3.2, 0.8, 30), (4.2, 2.2, 60)]   # cada una, la mas al frente tras cruzar la anterior
         cz, m = correr(puertas)
         self.assertEqual(cz.estado, "TERMINADO")
         self.assertEqual(len(cz.cruzadas), 3)
@@ -149,6 +160,40 @@ class TestCruzarPuertas(unittest.TestCase):
         cz, m = correr([])
         self.assertEqual(cz.estado, "TERMINADO")
         self.assertEqual(len(cz.cruzadas), 0)
+
+    def test_prefiere_la_puerta_de_enfrente(self):
+        # La falla del 30 nov: puerta enfrente y otros conos a un lado, mas cerca. Debe ir a la de enfrente.
+        cz, m = correr([(1.4, 0.0, 0), (0.6, 1.2, 90)], segundos=20)
+        self.assertTrue(m.cruzo(m.puertas[0]))
+        self.assertFalse(m.cruzo(m.puertas[1]))
+
+    def test_se_detiene_ante_una_pared(self):
+        cz, m = correr([(1.2, 0.0, 0)], falda=lambda m: FaldaPared(m, 1.8))   # pared 0.6 m despues de la puerta
+        self.assertEqual(cz.estado, "BLOQUEADO")
+        self.assertLess(m.pose[0], 1.8 - config.ROBOT_LARGO_M / 2)
+
+    def test_separacion_no_depende_de_la_inclinacion(self):
+        """Conos enteros: la distancia sale de la altura aparente. Con 4 grados de error en la
+        inclinacion, una puerta de 0.50 m a 2.5 m se sigue midiendo cerca de 0.50 m."""
+        import vision as V
+        real = V.ModeloCamara(640, 480, 60, 12.0)
+        c, s_ = math.cos(real.t), math.sin(real.t)
+
+        def pixel(x, y, z):
+            dx, dy, dz = x - real.x0, y - real.y0, z - real.h
+            zc = dx * c - dz * s_
+            return real.cx + real.f * (-dy) / zc, real.cy + real.f * (-(dx * s_ + dz * c)) / zc
+        for error in (-4, 4):
+            m = V.ModeloCamara(640, 480, 60, 12.0 + error)
+            for d in (1.0, 2.5):
+                conos = []
+                for y in (0.25, -0.25):
+                    u0, v0 = pixel(d, y, 0.185)
+                    u1, v1 = pixel(d, y, 0.0)
+                    conos.append({"x": u0 - 5, "y": v0, "w": 10, "h": v1 - v0, "cortado": False})
+                V.ubicar_conos(conos, m, 0.185)
+                sep = math.hypot(conos[0]["xr"] - conos[1]["xr"], conos[0]["yr"] - conos[1]["yr"])
+                self.assertAlmostEqual(sep, 0.50, delta=0.05)
 
     def test_comandos_respetan_piso(self):
         for cmd in [(0.03, 0, 0), (0, 0, 0.2), (0.02, 0.01, 0.1)]:
