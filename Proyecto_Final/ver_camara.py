@@ -52,7 +52,7 @@ button.p{background:#14385a;color:#fff;font-weight:bold}button.r{color:#f99}sele
 #msg{font-family:monospace;color:#9f9;font-size:13px;min-height:16px}#cuerpo{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;align-items:flex-start}
 img{max-width:100%;border:1px solid #444;cursor:crosshair;display:block}.f{margin:6px 0;font-size:14px}.f input[type=range]{width:100%}
 .f b{float:right;color:#9f9;font-family:monospace}#lado{min-width:270px;max-width:330px}details{margin-top:8px}summary{cursor:pointer;color:#9cf}
-.g{color:#999;font-size:13px}#est{font-weight:bold;padding:2px 8px;border-radius:4px}</style></head><body>
+.g{color:#999;font-size:13px}table.guia{border-collapse:collapse;font-size:13px;margin:6px 0}table.guia td,table.guia th{border:1px solid #444;padding:4px 6px;text-align:left;vertical-align:top}table.guia th{color:#9cf}#est{font-weight:bold;padding:2px 8px;border-radius:4px}</style></head><body>
 <div class="caja">Perfil: <select id="perfil" onchange="usar()"></select> <span id="est"></span>
 <button class="r" onclick="eliminar()">Eliminar perfil</button>
 &nbsp; <input id="nuevo" size="12" placeholder="nombre nuevo"><button onclick="crear()">Crear perfil</button>
@@ -63,7 +63,21 @@ img{max-width:100%;border:1px solid #444;cursor:crosshair;display:block}.f{margi
 <span class="g">&rarr; otro recuadro sobre cada cono que falte &rarr;</span>
 <button class="p" id="bguardar" onclick="llamar('/guardar')">3. Guardar</button>
 &nbsp;<button onclick="llamar('/deshacer')">Deshacer recuadro</button><button onclick="llamar('/descartar');setTimeout(cargarCtrls,400)">Descartar cambios</button>
-<div id="diag">...</div><div id="aviso"></div><div id="msg"></div></div>
+<div id="diag">...</div><div id="aviso"></div><div id="msg"></div>
+<details><summary><b>Guia de ajuste (que hacer segun lo que ves)</b></summary>
+<table class="guia">
+<tr><th>Lo que ves</th><th>Causa probable</th><th>Que hacer (en orden)</th></tr>
+<tr><td>Cono blanco o rosado palido en el video; en la Mascara no aparece o solo una franja</td><td>Sobreexpuesto (sol, piso brillante)</td><td>Auto. Si no basta: auto exposure = Manual y bajar exposure time hasta que el cono se vea naranja intenso. Luego Empezar de cero + recuadro.</td></tr>
+<tr><td>Imagen oscura; en la Mascara el cono sale con huecos o no sale</td><td>Poca luz</td><td>Subir exposure time (hasta ~300). Si aun falta, subir gain de a poco (mas ruido). Despues recalibrar el color.</td></tr>
+<tr><td>Un cono se detecta y el otro no</td><td>Distinta luz entre conos (sol/sombra) o el rango quedo angosto</td><td>Arrastrar un recuadro tambien sobre el cono que falta (amplia el rango). Si sigue, Auto con el recuadro sobre el cono que falta y luego recuadro sobre el otro.</td></tr>
+<tr><td>Recuadro verde muy angosto o distancia absurda</td><td>Solo pasa la parte mas brillante (V min muy alto)</td><td>Bajar exposicion (Auto) y recalibrar. A mano: bajar V min hasta que el cono entero salga blanco en la Mascara.</td></tr>
+<tr><td>Manchas blancas fuera de los conos en la Mascara (piel, sillas, paredes)</td><td>Rango demasiado amplio</td><td>Empezar de cero y recuadros solo sobre el cuerpo naranja. A mano: subir S min (90 a 140) y cerrar H hacia el naranja (no pasar de ~20 ni bajar de ~170).</td></tr>
+<tr><td>Blanco en la Mascara pero sin recuadro verde</td><td>Color bien, forma no: conos pegados, reflejo en el piso, cono cortado</td><td>Mover el robot o los conos para que se vean separados y enteros. Aparecen como "?" celeste: el robot igual se acerca a ellas.</td></tr>
+<tr><td>2 conos pero "sin puerta"</td><td>Separacion medida fuera de rango</td><td>Revisar "Conos": alto 0.23 m y espacio libre 0.50 m. Si todas las distancias salen escaladas, el alto esta mal.</td></tr>
+<tr><td>Funcionaba y de pronto no (nubes, otra hora)</td><td>Cambio la luz y la exposicion esta fija</td><td>Auto otra vez y Guardar. Con luz muy variable, auto exposure en automatico + recalibrar color tambien es valido.</td></tr>
+</table>
+<div class="g">Reglas: primero la camara (exposicion), despues el color. Calibrar donde va a pasar el robot y a la distancia real (1-3 m). Un perfil por zona: robot.py cambia solo segun la puerta. Guardar siempre al terminar (estado en verde).</div>
+</details></div>
 <div id="cuerpo"><div><div style="margin-bottom:4px"><button id="bv" onclick="modo('video')">Video</button><button id="bm" onclick="modo('mascara')">Mascara</button>
 <a href="/foto" download="foto_robot.jpg" style="color:#9cf">Foto</a>
 <span class="g">Mascara: blanco = color del perfil; verde = lo que se acepta como cono.</span></div>
