@@ -216,6 +216,11 @@ Después de cada prueba o cambio:
 Lo más reciente arriba.
 
 ### 30 nov 2026 (Esteban)
+- **15:40, detección con sol y piso pulido.** Los rangos guardados con sol (S ≥ 5, V ≥ 245) detectaban "todo lo blanco": la cámara estaba sobreexpuesta y el cono salía quemado.
+  - **Controles de cámara por perfil** (exposición, ganancia, brillo; `v4l2-ctl`, instalar `v4l-utils`). Panel "Cámara" en el visor y botón **"2. Auto"**: con un recuadro sobre un cono, prueba exposiciones y se queda con la que deja más naranja sin quemar, y calcula el color.
+  - **Detección:** se corta el reflejo del cono en el piso pulido (cono + reflejo = rombo que no pasaba la forma); se unen las dos mitades de un cono partido por el brillo vertical; se separan dos conos pegados (dos puntas); se aceptan conos cortados por el borde lateral; las manchas del color sin forma de cono quedan como "manchas" (recuadro celeste con "?").
+  - **`robot.py` ACERCAR:** si BUSCAR no ve la puerta pero vio un cono suelto cerca de la del croquis, corrige la puerta con ese cono y va a un punto 1.2 m frente a ella; con solo una mancha naranja hacia la puerta, avanza 0.5 m. Luego busca otra vez (hasta 2 veces) antes de cruzar con el croquis.
+  - Simulación de la ruta completa: FIN en 214 s.
 - **15:20, en el laboratorio. Medidas definitivas:** conos de 23 cm de alto (base Ø13.5, punta Ø2.5), puertas exactamente a 50 cm entre centros (tolerancia bajada a ±0.15), ArUco de 10×10 cm con la base del código a 22.5 cm del piso.
   - **Perfiles de color** en `config_conos.json` (p. ej. `exterior`, `aula`), calibrados y guardados desde `ver_camara.py`. `robot.py` cambia de perfil según la puerta (`config.PERFIL_POR_PUERTA`: P1–P3 exterior, P4–P5 y fin aula). Si un perfil no existe, sigue con el activo.
   - **Visor:** selector de perfil, "Empezar de cero", recuadro sobre cada cono, línea de diagnóstico (cuántos conos, distancias, separación medida contra la esperada) y separación dibujada entre cada par (verde/rojo). Avisa si el rango incluye rosado.

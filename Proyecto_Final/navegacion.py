@@ -4,7 +4,9 @@
                       │  ▲                                                          │
             sin verla │  └──────────── siguiente objetivo (pose corregida con el croquis) ◀┘
                       ▼
-                   BUSCAR (gira +-BUSCAR_GIRO_DEG; si no la ve, cruza con la posicion del mapa)
+                   BUSCAR (mira quieto al frente y a +-BUSCAR_GIRO_DEG)
+                      │ no la ve, pero vio un cono o una mancha naranja cerca: ACERCAR y BUSCAR otra
+                      │ vez (hasta ACERCAR_MAX); si no vio nada, cruza con la posicion del croquis
   despues de la ultima puerta: RUTA hacia el fin ──ArUco visto──▶ ESTACIONAR ──▶ FIN
   EVITAR se superpone a RUTA y ALINEAR cuando el pasillo de avance esta ocupado, SOLO dentro del
   aula (despues de cruzar config.OBSTACULOS_DESDE_PUERTA): afuera no hay obstaculos.
@@ -50,6 +52,9 @@ class Navegador:
         self._perfil = None
         self._wz_prev = 0.0
         self._buscar_sub, self._buscar_t, self._err_prev = "girar", 0.0, None
+        self._pistas = []                # conos (odom) y manchas (rumbo odom) vistos en BUSCAR
+        self._acercamientos = 0
+        self._plan_ac = None             # (meta odom, rumbo odom) de ACERCAR
         nombres = [o["puerta"].nombre for o in self.objetivos if o["tipo"] == "puerta"]
         if config.OBSTACULOS_DESDE_PUERTA in nombres:
             self._i_obst = 1 + next(k for k, o in enumerate(self.objetivos)
@@ -77,6 +82,7 @@ class Navegador:
         self.i += 1
         self.puerta = None
         self.buscar_fase = 0
+        self._acercamientos, self._pistas = 0, []
         self.cambiar("RUTA", "objetivo %d" % self.i)
         if self.obstaculos_activos and not antes:
             self.reg.evento("Dentro del aula: obstaculos activos, barrido del TF")
@@ -130,8 +136,10 @@ class Navegador:
             return
         if self.estado == "BUSCAR" and self._buscar_sub != "mirar":
             return
-        if obj and obj["tipo"] == "puerta" and self.estado in ("RUTA", "BUSCAR", "ALINEAR", "EVITAR"):
+        if obj and obj["tipo"] == "puerta" and self.estado in ("RUTA", "BUSCAR", "ALINEAR", "EVITAR", "ACERCAR"):
             self._actualizar_puerta(r, pose, obj["puerta"])
+            if self.estado == "BUSCAR" and self.puerta is None:
+                self._anotar_pistas(r, pose, obj["puerta"])
         m = r["aruco"]
         if m and obj and obj["tipo"] == "fin":
             nh = math.hypot(m["normal"][0], m["normal"][1])
@@ -190,6 +198,56 @@ class Navegador:
                     q["conos"] = [(m[0] + dx, m[1] + dy) for m in q["conos"]]
                     q["t"] = r["t"]
                     break
+
+    def _anotar_pistas(self, r, pose, p):
+        """Guarda lo que se ve mirando quieto sin formar puerta: conos sueltos cerca de la puerta del
+        croquis y manchas naranjas (pedazos de cono, conos pegados) con su direccion."""
+        centro = self.odom.mundo_a_odom((p.x, p.y))
+        for k in r["conos"]:
+            g = a_global(pose, (k["xr"], k["yr"]))
+            if math.dist(g, centro) < config.RADIO_PUERTA_CROQUIS:
+                self._pistas.append(("cono", g))
+        for m in r.get("manchas", []):
+            self._pistas.append(("mancha", envolver(pose[2] + m["rumbo"])))
+
+    def _plan_acercar(self, p):
+        """(meta odom, rumbo odom, texto) para acercarse a la mejor pista, o None."""
+        pose = self.odom.pose_odom()
+        centro = self.odom.mundo_a_odom((p.x, p.y))
+        n_rumbo = self._rumbo_odom(p.rumbo)
+        n = (math.cos(n_rumbo), math.sin(n_rumbo))
+        conos = [g for tipo, g in self._pistas if tipo == "cono"]
+        if conos:
+            # El cono visto corrige la posicion de la puerta del croquis (con el cono del croquis mas
+            # cercano) y se va a un punto de vista frente a la puerta, desde donde entran los dos.
+            g = min(conos, key=lambda g: math.dist(g, centro))
+            esperados = [self.odom.mundo_a_odom(k) for k in p.conos()]
+            e = min(esperados, key=lambda k: math.dist(k, g))
+            c = (centro[0] + g[0] - e[0], centro[1] + g[1] - e[1])
+            meta = (c[0] - config.ACERCAR_VISTA_M * n[0], c[1] - config.ACERCAR_VISTA_M * n[1])
+            if math.dist(meta, pose[:2]) < 0.15:           # ya esta ahi: mirar al centro de cerca
+                meta = (c[0] - 0.8 * n[0], c[1] - 0.8 * n[1])
+            return meta, math.atan2(c[1] - meta[1], c[0] - meta[0]), "cono suelto en %.2f,%.2f" % g
+        rumbos = [g for tipo, g in self._pistas if tipo == "mancha"]
+        if rumbos:
+            hacia = math.atan2(centro[1] - pose[1], centro[0] - pose[0])
+            r = min(rumbos, key=lambda a: abs(envolver(a - hacia)))
+            if abs(envolver(r - hacia)) > math.radians(70):
+                return None                                 # la mancha no esta hacia la puerta
+            meta = (pose[0] + config.ACERCAR_PASO_M * math.cos(r), pose[1] + config.ACERCAR_PASO_M * math.sin(r))
+            return meta, r, "mancha naranja a %+.0f grados" % math.degrees(envolver(r - pose[2]))
+        return None
+
+    def _acercar(self, ahora):
+        if self.puerta is not None:
+            return self.cambiar("ALINEAR", "puerta vista al acercarse")
+        meta, rumbo = self._plan_ac
+        d = self.ir_a(meta, rumbo, config.V_CRUCERO)
+        if d < 0.12 or ahora - self.t_estado > 10:
+            self.buscar_fase = 0
+            return self.cambiar("BUSCAR", "acercamiento %d terminado" % self._acercamientos)
+        if self.bloqueado():
+            self._entrar_evitar()
 
     def _foto(self, etiqueta):
         if self.vision is not None and self.vision.ultimo_cuadro is not None:
@@ -303,7 +361,14 @@ class Navegador:
             if obj["tipo"] == "fin":
                 self.buscar_fase = 0              # sigue buscando el marcador
                 return
-            p = obj["puerta"]                     # cruzar con la posicion del croquis
+            p = obj["puerta"]
+            plan = self._plan_acercar(p) if self._acercamientos < config.ACERCAR_MAX else None
+            self._pistas = []
+            if plan:
+                self._acercamientos += 1
+                self._plan_ac = plan[:2]
+                return self.cambiar("ACERCAR", "%s: %s (%d/%d)" % (p.nombre, plan[2], self._acercamientos, config.ACERCAR_MAX))
+            # cruzar con la posicion del croquis
             self.puerta = {"c": self.odom.mundo_a_odom((p.x, p.y)), "rumbo": self._rumbo_odom(p.rumbo),
                            "t": ahora, "conos": [self.odom.mundo_a_odom(k) for k in p.conos()]}
             self.reg.evento("Puerta %s no vista: se cruza con el croquis" % p.nombre)

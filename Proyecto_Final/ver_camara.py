@@ -20,6 +20,17 @@ CALIBRAR EL COLOR DE LOS CONOS: uno por cada zona de luz (PERFILES), en el lugar
     4. Revisa la linea de diagnostico: 2 conos, distancias razonables y "PUERTA". Si dice que la
        separacion esta fuera de rango, revisa el alto de cono y la separacion real.
     5. "Guardar en el perfil". robot.py cambia de perfil segun la puerta (config.PERFIL_POR_PUERTA).
+    CAMARA: el panel "Camara" ajusta exposicion, ganancia y brillo en vivo (v4l2-ctl) y se guardan
+    con el perfil. Con mucha luz (exterior): exposicion manual baja para que el naranja no se queme a
+    blanco. Con poca luz: subir exposicion o ganancia antes que abrir el rango de color.
+    Requiere v4l2-ctl en la Pi: sudo apt install v4l-utils.
+
+DESDE LA LAPTOP SIN CABLE: conectarse a la misma red que la Pi (o a su hotspot Robot-MT9005),
+    ssh fede@robo-pi-5.local   (o fede@192.168.50.1 en el hotspot)
+    cd ~/Robot_Movil_Autonomo/Proyecto_Final && python3 ver_camara.py
+y abrir en el navegador de la laptop la direccion que imprime. Si el puerto no se alcanza (firewall,
+red de la universidad), abrir el SSH con tunel y usar http://localhost:8080 :
+    ssh -L 8080:localhost:8080 fede@robo-pi-5.local
 
 Solo una cosa puede usar la camara a la vez: cerrar robot.py y diagnostico.py camara antes.
 No tiene contrasena: es para probar en tu red; cerrarlo con Ctrl+C al terminar.
@@ -57,6 +68,7 @@ select,input{background:#222;color:#ddd;border:1px solid #555;font-size:15px;pad
 <div class="fila">Perfil de luz: <select id="perfil" onchange="usar()"></select>
 <input id="nuevo" placeholder="nombre nuevo (ej. exterior)" size="20">
 <button onclick="llamar('/cero')">1. Empezar de cero</button>
+<button onclick="document.getElementById('diag').textContent='calibrando exposicion y color (unos segundos)...';llamar('/autocal');setTimeout(cargarCtrls,500)"><b>2. Auto (con el ultimo recuadro)</b></button>
 <button onclick="llamar('/deshacer')">Deshacer ultimo</button>
 <button onclick="llamar('/borrar')">Volver a lo guardado</button>
 <button onclick="guardar()"><b>Guardar en el perfil</b></button></div>
@@ -73,11 +85,16 @@ select,input{background:#222;color:#ddd;border:1px solid #555;font-size:15px;pad
 <div class="f">S max <b id="vs1"></b><input type="range" id="s1" min="0" max="255"></div>
 <div class="f">V min <b id="vv0"></b><input type="range" id="v0" min="0" max="255"></div>
 <div class="f">V max <b id="vv1"></b><input type="range" id="v1" min="0" max="255"></div>
-<button onclick="guardar()">Guardar color</button>
+<button onclick="guardar()">Guardar en el perfil</button>
 <div style="font-size:12px;color:#999">Si H min &gt; H max el rango cruza el rojo (ej. 170 a 10). Mira la &laquo;Mascara de color&raquo;: el cono blanco, todo lo demas negro.</div>
+</div>
+<div id="panel"><h4>Camara (se guarda con el perfil)</h4><div id="ctrls">...</div>
+<button onclick="llamar('/auto');setTimeout(cargarCtrls,300)">Todo automatico</button>
+<div style="font-size:12px;color:#999;max-width:230px">Mucha luz: exposicion manual baja (el naranja no debe verse blanco). Poca luz: subir exposicion o ganancia antes que abrir el rango de color.</div>
 </div></div>
-<p><b>Calibrar:</b> elige el perfil de esta zona &rarr; &laquo;Empezar de cero&raquo; &rarr; <b>arrastra un recuadro sobre el cuerpo naranja de cada cono</b>
-(no la base rosada; cerca, lejos, en sombra) &rarr; revisa la &laquo;Mascara&raquo; (conos blancos y separados) y la linea amarilla de diagnostico &rarr; &laquo;Guardar en el perfil&raquo;.<br>
+<p><b>Calibrar:</b> elige el perfil de esta zona &rarr; &laquo;Empezar de cero&raquo; &rarr; <b>arrastra un recuadro sobre el cuerpo naranja de un cono</b> (no la base) &rarr;
+<b>&laquo;2. Auto&raquo;</b> (ajusta la exposicion para que el naranja no salga quemado y calcula el color) &rarr; si hace falta, arrastra recuadros sobre otros conos (lejos, en sombra) para ampliar el rango
+&rarr; revisa la &laquo;Mascara&raquo; (conos blancos y separados) y la linea amarilla &rarr; &laquo;Guardar en el perfil&raquo;.<br>
 Verde: conos (distancia, rumbo) &middot; entre cada par, separacion medida (verde = cabe en una puerta, rojo = no) &middot; amarillo grueso: puerta &middot; magenta: ArUco</p>
 <script>
 function modo(m){document.getElementById('v').src='/'+m+'?'+Date.now();}
@@ -98,6 +115,16 @@ function guardar(){var n=document.getElementById('nuevo').value.trim();
 function usar(){llamar('/perfil?nombre='+encodeURIComponent(document.getElementById('perfil').value));}
 function ajustes(){llamar('/ajustes?alto='+document.getElementById('alto').value+'&sep='+document.getElementById('sep').value);}
 var perfilesVistos='';
+function cargarCtrls(){fetch('/controles').then(r=>r.json()).then(function(j){var d=document.getElementById('ctrls');d.innerHTML='';
+  if(j.error){d.textContent=j.error;return;}
+  Object.keys(j.controles).forEach(function(n){var c=j.controles[n],v=(n in j.perfil)?j.perfil[n]:c.value,div=document.createElement('div');div.className='f';
+    if(c.tipo=='menu'||c.tipo=='bool'){var op=c.tipo=='bool'?{0:'no',1:'si'}:c.opciones,h=n+(c.inactivo?' (inactivo)':'')+'<br><select onchange="ctrl(\\''+n+'\\',this.value)">';
+      Object.keys(op).forEach(function(k){h+='<option value="'+k+'"'+(k==v?' selected':'')+'>'+op[k]+'</option>';});div.innerHTML=h+'</select>';}
+    else{div.innerHTML=n+(c.inactivo?' (inactivo: poner exposicion manual)':'')+' <b id="c_'+n+'">'+v+'</b><input type="range" min="'+c.min+'" max="'+c.max+'" step="'+(c.step||1)+'" value="'+v+'"'+
+      ' oninput="document.getElementById(\\'c_'+n+'\\').textContent=this.value" onchange="ctrl(\\''+n+'\\',this.value)">';}
+    d.appendChild(div);});});}
+function ctrl(n,v){fetch('/control?nombre='+n+'&valor='+v).then(r=>r.json()).then(function(j){mostrar(j);setTimeout(cargarCtrls,200);});}
+cargarCtrls();
 var ids=['h0','h1','s0','s1','v0','v1'],arrastrando=false,t0=null;
 ids.forEach(function(i){var e=document.getElementById(i);
   e.addEventListener('input',function(){arrastrando=true;etiquetas();clearTimeout(t0);t0=setTimeout(enviar,60);});
@@ -116,7 +143,7 @@ function mostrar(j,noSliders){
   document.getElementById('diag').textContent=j.diagnostico;
   document.getElementById('estado').textContent=
   'perfil '+j.perfil+(j.sin_guardar?' (SIN GUARDAR)':'')+'  |  HSV min '+JSON.stringify(j.hsv_min)+'  max '+JSON.stringify(j.hsv_max)+
-  '  |  selecciones '+j.selecciones+(j.mensaje?'  |  '+j.mensaje:'');}
+  '  |  manchas sin forma de cono '+j.manchas+'  |  selecciones '+j.selecciones+(j.mensaje?'  |  '+j.mensaje:'');}
 setInterval(function(){fetch('/estado').then(r=>r.json()).then(mostrar);},1000);
 </script>
 </body></html>"""
@@ -129,6 +156,9 @@ def componer(cuadro, resultado, fps, extra=""):
     conos, puerta, aruco = resultado["conos"], resultado["puerta"], resultado["aruco"]
     cv2.line(img, (ancho // 2, 0), (ancho // 2, alto), (255, 255, 255), 1)   # centro de la imagen
     V.dibujar(img, conos)
+    for m in resultado.get("manchas", []):            # color de cono sin forma de cono (pedazos, conos pegados)
+        cv2.rectangle(img, (m["x"], m["y"]), (m["x"] + m["w"], m["y"] + m["h"]), (255, 200, 0), 1)
+        cv2.putText(img, "?", (m["x"], max(12, m["y"] - 3)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 200, 0), 1, cv2.LINE_AA)
     for i in range(len(conos)):                       # separacion medida entre cada par cercano
         for j in range(i + 1, len(conos)):
             a, b = conos[i], conos[j]
@@ -247,6 +277,7 @@ class Servidor:
         self.extra = ""                                     # texto de estado extra (lo pone buscar_conos.py)
         self.manual = False                                 # ajustado con sliders
         self.pila = []                                      # cuantas muestras aporto cada seleccion
+        self.ultima_caja = None                             # (xa, ya, xb, yb) del ultimo recuadro
         self._lock = threading.Lock()
 
     # ---- calibracion de color por clics (x, y normalizados 0..1 sobre la imagen)
@@ -254,6 +285,8 @@ class Servidor:
         r = self.v.resultado
         cfg = self.v.cfg
         msg = self.mensaje
+        if cfg["hsv_min"][1] < 60:
+            msg = (msg + "  |  " if msg else "") + "OJO: S min < 60 acepta blancos y grises (reflejos, paredes): baja la exposicion"
         if rango_incluye_rosado(cfg["hsv_min"], cfg["hsv_max"]):
             msg = (msg + "  |  " if msg else "") + "OJO: el rango incluye rosado/magenta (la base de los conos puede unirlos)"
         guardado = cfg["perfiles"].get(cfg["perfil"], {})
@@ -262,7 +295,31 @@ class Servidor:
                 "perfil": cfg["perfil"], "perfiles": sorted(cfg["perfiles"]),
                 "sin_guardar": guardado.get("hsv_min") != cfg["hsv_min"] or guardado.get("hsv_max") != cfg["hsv_max"],
                 "alto_cono": cfg["alto_cono_m"], "separacion": V.config.CONO_SEPARACION_M,
+                "manchas": len(r.get("manchas", [])),
                 "diagnostico": diagnostico(r["conos"], r["puerta"], cfg)}
+
+    def controles(self):
+        ctr = V.listar_controles(self.v.indice)
+        if not ctr:
+            return {"error": "sin controles: instalar v4l2-ctl en la Pi (sudo apt install v4l-utils) o revisar la camara",
+                    "controles": {}, "perfil": {}}
+        return {"controles": ctr, "perfil": self.v.cfg.get("controles", {})}
+
+    def control(self, nombre, valor):
+        ok, msg = V.fijar_controles(self.v.indice, {nombre: valor})
+        if ok:
+            self.v.cfg.setdefault("controles", {})[nombre] = int(valor)
+        self.mensaje = ("%s = %d (guardar para dejarlo en el perfil)" % (nombre, valor)) if ok else msg
+        return self.estado()
+
+    def automatico(self):
+        ctr = V.listar_controles(self.v.indice)
+        vuelta = {n: c["default"] for n, c in ctr.items() if "default" in c and n in
+                  ("auto_exposure", "white_balance_automatic", "gain", "brightness", "exposure_dynamic_framerate")}
+        ok, msg = V.fijar_controles(self.v.indice, vuelta)
+        self.v.cfg["controles"] = {}
+        self.mensaje = "camara en automatico (guardar para dejarlo asi en el perfil)" if ok else msg
+        return self.estado()
 
     def cero(self):
         """Empieza un rango nuevo: el proximo recuadro o clic define el rango desde cero."""
@@ -276,6 +333,8 @@ class Servidor:
     def usar(self, nombre):
         with self._lock:
             ok = V.usar_perfil(self.v.cfg, nombre)
+            if ok and self.v.cfg.get("controles"):
+                V.fijar_controles(self.v.indice, self.v.cfg["controles"])
             self.muestras, self.pila, self.manual = [], [], False
             self.original = (list(self.v.cfg["hsv_min"]), list(self.v.cfg["hsv_max"]))
         self.mensaje = ("usando perfil " + nombre) if ok else ("no existe el perfil " + nombre)
@@ -306,6 +365,64 @@ class Servidor:
         self.mensaje = "clic en (%d,%d): H=%d S=%d V=%d" % (x, y, h, sat, val)
         return self.estado()
 
+    def autocalibrar(self):
+        """Con el ultimo recuadro (sobre un cono): exposicion manual, ganancia minima, y busca la
+        exposicion que deja MAS pixeles naranjas sin quemar dentro del recuadro (con sol el cono sale
+        blanco: S baja y V 255, y ningun rango de color lo separa del fondo). Despues calcula el rango
+        HSV de ese recuadro con esa exposicion. Tarda unos segundos."""
+        if not self.ultima_caja:
+            self.mensaje = "primero arrastra un recuadro sobre el cuerpo de un cono"
+            return self.estado()
+        ctr = V.listar_controles(self.v.indice)
+        nombre_exp = next((n for n in ("exposure_time_absolute", "exposure_absolute") if n in ctr), None)
+        if not nombre_exp or "auto_exposure" not in ctr:
+            self.mensaje = "la camara no expone exposicion manual por v4l2-ctl (sudo apt install v4l-utils)"
+            return self.estado()
+        manual = next((k for k, t in ctr["auto_exposure"]["opciones"].items() if "anual" in t), 1)
+        fijos = {"auto_exposure": manual}
+        if "gain" in ctr:
+            fijos["gain"] = ctr["gain"]["min"]
+        if "exposure_dynamic_framerate" in ctr:
+            fijos["exposure_dynamic_framerate"] = 0
+        if "brightness" in ctr:
+            fijos["brightness"] = ctr["brightness"].get("default", 0)
+        V.fijar_controles(self.v.indice, fijos)
+        lo, hi = ctr[nombre_exp]["min"], ctr[nombre_exp]["max"]
+        hi = min(hi, 650)                       # a 15 fps no hay mas de ~66 ms (unidades de 100 us)
+
+        def puntaje(e):
+            V.fijar_controles(self.v.indice, {nombre_exp: e})
+            time.sleep(0.4)                     # que lleguen cuadros con la exposicion nueva
+            cuadro = self.v.ultimo_cuadro
+            xa, ya, xb, yb = self.ultima_caja
+            hsv = cv2.cvtColor(cuadro[ya:yb + 1, xa:xb + 1], cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(int)
+            naranja = ((hsv[:, 0] <= 25) | (hsv[:, 0] >= 165)) & (hsv[:, 1] >= 100) & (hsv[:, 2] >= 60) & (hsv[:, 2] <= 245)
+            return int(naranja.sum())
+        valores, e = [], max(lo, 1)
+        while e <= hi:
+            valores.append(e)
+            e = e * 2
+        notas = {e: puntaje(e) for e in valores}
+        mejor = max(notas, key=notas.get)
+        for e in (int(mejor * 0.7), int(mejor * 1.4)):          # afinar alrededor del mejor
+            if lo <= e <= hi and e not in notas:
+                notas[e] = puntaje(e)
+        mejor = max(notas, key=notas.get)
+        if notas[mejor] < 30:
+            self.mensaje = "no encontre naranja en el recuadro con ninguna exposicion: encierra solo el cuerpo del cono"
+            return self.estado()
+        V.fijar_controles(self.v.indice, {nombre_exp: mejor})
+        time.sleep(0.4)
+        self.v.cfg["controles"] = dict(fijos, **{nombre_exp: mejor})
+        with self._lock:
+            self.muestras, self.pila = [], []
+        xa, ya, xb, yb = self.ultima_caja
+        alto, ancho = self.v.ultimo_cuadro.shape[:2]
+        self.caja(xa / ancho, ya / alto, xb / ancho, yb / alto)
+        self.mensaje = "exposicion %s=%d (%d px naranja) y color del recuadro. Revisa la Mascara y guarda en el perfil. %s" % (
+            nombre_exp, mejor, notas[mejor], self.mensaje)
+        return self.estado()
+
     def caja(self, x0, y0, x1, y1):
         """Recuadro alrededor de un cono: usa solo los pixeles naranja/rojos intensos de adentro
         (descarta franja blanca y fondo) y suma sus extremos (tono 5-95%, S 25%, V 20%) al rango."""
@@ -316,6 +433,7 @@ class Servidor:
         alto, ancho = cuadro.shape[:2]
         xa, xb = sorted((int(min(max(x0, 0), 1) * ancho), int(min(max(x1, 0), 1) * ancho)))
         ya, yb = sorted((int(min(max(y0, 0), 1) * alto), int(min(max(y1, 0), 1) * alto)))
+        self.ultima_caja = (xa, ya, xb, yb)
         px = cv2.cvtColor(cuadro[ya:yb + 1, xa:xb + 1], cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(int)
         px = px[(px[:, 1] >= 80) & (px[:, 2] >= 40)]                  # fuera blanco/gris/negro
         if len(px) < 20:
@@ -421,9 +539,17 @@ class Servidor:
                     elif ruta in ("/video", "/mascara"):
                         self._stream(ruta[1:])
                     elif ruta in ("/estado", "/clic", "/borrar", "/guardar", "/hsv", "/caja", "/deshacer",
-                                  "/cero", "/perfil", "/ajustes"):
+                                  "/cero", "/perfil", "/ajustes", "/controles", "/control", "/auto", "/autocal"):
                         q = parse_qs(urlparse(self.path).query)
-                        if ruta == "/guardar":
+                        if ruta == "/autocal":
+                            est = srv.autocalibrar()
+                        elif ruta == "/controles":
+                            est = srv.controles()
+                        elif ruta == "/control":
+                            est = srv.control(q.get("nombre", [""])[0], int(float(q.get("valor", ["0"])[0])))
+                        elif ruta == "/auto":
+                            est = srv.automatico()
+                        elif ruta == "/guardar":
                             est = srv.guardar(q.get("nombre", [""])[0])
                         elif ruta == "/perfil":
                             est = srv.usar(q.get("nombre", [""])[0])

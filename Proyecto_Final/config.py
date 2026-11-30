@@ -81,6 +81,9 @@ RADIO_IGNORAR_CONO = 0.15     # puntos de la falda cerca de un cono de la puerta
 BUSCAR_GIRO_DEG = 50          # barrido de busqueda alrededor del rumbo esperado
 BUSCAR_ASENTAR_S = 0.35       # BUSCAR: quieto antes de mirar (la imagen tomada girando no sirve)
 BUSCAR_MIRAR_S = 1.0          # BUSCAR: tiempo mirando en cada direccion
+ACERCAR_MAX = 2               # BUSCAR sin puerta pero con un cono o mancha naranja: acercarse y volver a mirar (veces por puerta)
+ACERCAR_VISTA_M = 1.2         # con un cono: punto de vista a esto antes de la puerta (sobre su normal del croquis)
+ACERCAR_PASO_M = 0.5          # con solo una mancha (sin distancia): avance hacia ella
 RADIO_PUERTA_CROQUIS = 2.5    # una puerta vista se acepta si esta a menos de esto de la del croquis (antes 1.5)
 # Obstaculos solo dentro del aula: con un nombre de puerta ("P3"), antes de cruzarla no se frena ni
 # se esquiva y el TF queda quieto al frente. None = siempre activos. Queda en None porque el croquis
