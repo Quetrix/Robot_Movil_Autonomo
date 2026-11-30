@@ -7,12 +7,12 @@
   "fov_horizontal_grados": 60.0,
   "alto_cono_m": 0.235,
   "hsv_min": [
-    177,
-    45,
-    222
+    142,
+    95,
+    248
   ],
   "hsv_max": [
-    6,
+    25,
     255,
     255
   ],
