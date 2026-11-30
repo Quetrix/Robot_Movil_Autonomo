@@ -15,6 +15,7 @@ import os
 import threading
 import time
 
+import calibracion as CAL
 import config
 import protocolo as P
 
@@ -303,11 +304,12 @@ class Percepcion(Enlace):
         if tipo == "T":
             self.ultimo_t = v
             if not v[5] & (P.T_INVALIDA | P.T_SIN_ANGULO):
-                self.falda.agregar_tf(v[2] / 100.0, v[3] / 1000.0, t_rx)
+                self.falda.agregar_tf(v[2] / 100.0, CAL.tf_mm(v[3]) / 1000.0, t_rx)
         elif tipo == "S":
             self.ultimo_s = v
             self.ir_trasero = v[6] == 1
-            self.falda.agregar_sharp(v[2] / 1000.0, v[3] / 1000.0, t_rx)
+            izq, der = CAL.sharp_mm("izq", v[2], v[4]), CAL.sharp_mm("der", v[3], v[5])
+            self.falda.agregar_sharp(izq / 1000.0, der / 1000.0, t_rx)
 
     def barrer(self, amplitud=config.BARRIDO_AMPLITUD_DEG, vel=config.BARRIDO_VEL_DPS):
         return self.enviar("B", amplitud, vel)
