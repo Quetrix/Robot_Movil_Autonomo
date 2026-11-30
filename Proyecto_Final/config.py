@@ -26,9 +26,14 @@ TIMEOUT_DATOS_S = 0.5         # sin tramas L/T en este tiempo -> enlace caido
 # ---------------------------------------------------------------- locomocion
 # Valores del firmware; la odometria usa los calibrados de abajo.
 CPR = (903.50, 939.93, 903.21, 905.21)
-RADIO_RUEDA = 0.029           # rueda de 58 mm medida; [CALIBRAR] calibrar.py odometria (recta de 2 m)
+RADIO_RUEDA = 0.0306          # calibrar.py odometria 30 nov: 2.020 m odometria / 2.130 m real (antes 0.029)
 L_GEOM = 0.15                 # a + b [m] [CALIBRAR] calibrar.py odometria (giro)
 RPM_MAX = 120.0
+# Piso de velocidad de rueda: con poca velocidad las ruedas no arrancan (PWM bajo), sobre todo al
+# girar en el sitio con carga (30 nov: 45 grados/s = 39 RPM no logro girar en el piso). Todo comando
+# distinto de cero cuya rueda mas rapida pida menos que esto se escala hacia arriba manteniendo la
+# direccion (enlaces.piso_rueda). 0.15 m/s = ~47 RPM. [AJUSTAR] si en el piso sigue sin arrancar.
+V_RUEDA_MIN = 0.15
 IR_FRENTE_HABILITADO = True   # False si el KY-032 frontal no esta conectado (GPIO34 flotante)
 
 # ---------------------------------------------------------------- percepcion
@@ -57,7 +62,7 @@ ROBOT_ANCHO_M = 0.20          # con ruedas [MEDIR]
 ROBOT_LARGO_M = 0.20
 V_CRUCERO = 0.20              # ~66 RPM de rueda (radio 0.029)
 V_CRUCE = 0.15
-V_APROX = 0.08
+V_APROX = 0.15               # (antes 0.08 = 26 RPM: no arranca; ver V_RUEDA_MIN)
 W_MAX = math.radians(60)
 K_POS = 1.2                   # [1/s] ganancia de posicion
 K_RUMBO = 2.0                 # [1/s] ganancia de rumbo

@@ -1,6 +1,6 @@
 # Estado del robot — documento de traspaso
 
-**Última actualización:** 26 nov 2026, 20:45 (Esteban). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
+**Última actualización:** 30 nov 2026, 12:45 (Esteban). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
 
 Este archivo es el punto de partida para cualquiera del equipo que trabaje con el robot. Dice qué funciona, qué falta, cómo conectarse y qué cuidar. **Cada prueba o cambio se anota aquí** (ver [cómo mantenerlo](#cómo-mantener-este-documento)). El paso a paso de cada prueba está en [`Proyecto_Final/GUIA_PRUEBAS.md`](Proyecto_Final/GUIA_PRUEBAS.md); la arquitectura, el protocolo y el pinout, en [`Proyecto_Final/README.md`](Proyecto_Final/README.md).
 
@@ -23,7 +23,8 @@ Marcas: ✅ hecho y verificado · 🟡 hecho sin verificar · ⬜ pendiente · �
 - ✅ Firmware `loco-final-1.1` cargado: feedforward remedido con 2×18650 e impulso de arranque.
 - ✅ 5.1 Feedforward (robot levantado). Seguimiento ±2 RPM de 16 a 100 RPM, ambos sentidos.
 - ⬜ 5.2 Verificación del PI **en el piso** (`calibrar.py pi`). Puede pedir más impulso de arranque o subir `I_TERM_MAX`.
-- ⬜ 5.3 Odometría (`calibrar.py odometria`): `RADIO_RUEDA` y `L_GEOM` en `config.py` siguen sin calibrar.
+- 🟡 5.3 Odometría (`calibrar.py odometria`): `RADIO_RUEDA = 0.0306` (30 nov). Falta `L_GEOM`: el giro a 45 °/s no arrancó en el piso; repetir con el nuevo valor por defecto (60 °/s). Después, `RADIO` y `L_GEOM` en `locomocion.ino` (difieren > 5 %) y recargar.
+- ✅ Piso de velocidad de rueda en la Pi: `V_RUEDA_MIN = 0.15` m/s (~47 RPM, `config.py`); todo comando menor se escala (`enlaces.piso_rueda`). `V_APROX` 0.08 → 0.15.
 - 🟡 KY-032 frontal conectado (GPIO34) y habilitado; no se ha probado frenando en el piso.
 
 ### Percepción
@@ -202,6 +203,11 @@ Después de cada prueba o cambio:
 ## Bitácora de pruebas
 
 Lo más reciente arriba.
+
+### 30 nov 2026 (Esteban)
+- **Odometría, recta:** 2.020 m por odometría, 2.130 m reales → `RADIO_RUEDA = 0.0306`. Se desvió ligeramente a la derecha durante la recta.
+- **Odometría, giro:** a 45 °/s (≈39 RPM de rueda) el robot casi no giró en el piso: el PWM no alcanza para arrancar con la carga del giro en el sitio. `calibrar.py odometria` ahora acepta `--vel` (0.20 m/s) y `--w` (60 °/s), y la Pi aplica un piso de velocidad de rueda a todo comando (`V_RUEDA_MIN`). Si a 60 °/s sigue sin girar, subir `I_TERM_MAX` en `locomocion.ino`.
+- `config_conos.json` con el HSV calibrado en sitio. Conos de práctica: 18.5 cm de alto (generatriz 19 cm, bases Ø11.5/2.7 cm); los de la prueba miden 23.5 cm.
 
 ### 26 nov 2026 (Esteban)
 - **Unión a `main`** del PR #3 (`final-limpieza`). Conos a 23.5 cm y ArUco ORIGINAL/ID 1 en `config.py`. Script de red de respaldo agregado (sin instalar).

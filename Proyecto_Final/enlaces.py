@@ -231,6 +231,20 @@ class Enlace:
                 pass
 
 
+def piso_rueda(vx, vy, wz, v_min=None):
+    """Escala (vx, vy, wz) para que la rueda mas rapida pida al menos v_min (m/s en la rueda,
+    config.V_RUEDA_MIN). Mecanum: |v_rueda| <= |vx| + |vy| + L*|wz|. Por debajo del 10 % del piso
+    se manda cero: una correccion minima no debe salir como un tiron a velocidad de piso."""
+    v_min = config.V_RUEDA_MIN if v_min is None else v_min
+    rueda = abs(vx) + abs(vy) + config.L_GEOM * abs(wz)
+    if rueda >= v_min or v_min <= 0:
+        return vx, vy, wz
+    if rueda < 0.1 * v_min:
+        return 0.0, 0.0, 0.0
+    k = v_min / rueda
+    return vx * k, vy * k, wz * k
+
+
 class Locomocion(Enlace):
     """Trama L a 50 Hz. Alimenta la odometria con los conteos acumulados (sin perdida aunque
     falten tramas: el siguiente conteo trae todo lo recorrido)."""
@@ -263,7 +277,9 @@ class Locomocion(Enlace):
         return bool(self.flags & P.L_IR_FRENTE) and not self.flags & P.L_IR_OFF
 
     def velocidad(self, vx, vy, wz):
-        """vx, vy en m/s y wz en rad/s (marco robot). Se envian enteros mm/s y grados/s."""
+        """vx, vy en m/s y wz en rad/s (marco robot). Se envian enteros mm/s y grados/s.
+        Se aplica el piso de velocidad de rueda (piso_rueda)."""
+        vx, vy, wz = piso_rueda(vx, vy, wz)
         self._t_cmd = time.monotonic()
         return self.enviar("V", round(vx * 1000), round(vy * 1000), round(wz * 57.29578))
 

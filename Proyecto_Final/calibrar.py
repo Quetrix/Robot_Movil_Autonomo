@@ -114,7 +114,7 @@ def imprimir_ff(res, bajando):
 
 # ------------------------------------------------------------------ seguimiento del PI
 PRUEBAS_PI = [  # (nombre, vx m/s, vy m/s, wz grados/s)
-    ("adelante_0.10", 0.10, 0, 0), ("adelante_0.20", 0.20, 0, 0), ("adelante_0.28", 0.28, 0, 0),
+    ("adelante_0.15", 0.15, 0, 0), ("adelante_0.20", 0.20, 0, 0), ("adelante_0.28", 0.28, 0, 0),
     ("atras_0.20", -0.20, 0, 0), ("izquierda_0.15", 0, 0.15, 0), ("derecha_0.15", 0, -0.15, 0),
     ("giro_60", 0, 0, 60), ("giro_-60", 0, 0, -60),
 ]
@@ -177,7 +177,7 @@ def cmd_odometria(args):
     try:
         esperar_enter("RECTA: robot en el piso con %.1f m libres al frente; marcar la posicion inicial." % args.distancia)
         x0 = odom.pose_odom()[0]
-        mover(loco, odom, 0.15, 0, 0, lambda o: o.pose_odom()[0] - x0 >= args.distancia)
+        mover(loco, odom, args.vel, 0, 0, lambda o: o.pose_odom()[0] - x0 >= args.distancia)
         d_odo = odom.pose_odom()[0] - x0
         d_real = float(input("Distancia REAL recorrida [m]: "))
         radio = config.RADIO_RUEDA * d_real / d_odo
@@ -192,7 +192,7 @@ def cmd_odometria(args):
             previo = a
             return th >= 2 * math.pi * args.vueltas
 
-        mover(loco, odom, 0, 0, math.radians(45), acumulado)
+        mover(loco, odom, 0, 0, math.radians(args.w), acumulado)
         extra = float(input("Grados REALES de mas (+) o de menos (-) respecto de %d vueltas: " % args.vueltas))
         real = 2 * math.pi * args.vueltas + math.radians(extra)
         # th_odo = R/(4L) * sum -> con el radio corregido, L_real = L * (th_odo * radio/R) / th_real
@@ -344,6 +344,8 @@ def main():
     o = sub.add_parser("odometria")
     o.add_argument("--distancia", type=float, default=2.0)
     o.add_argument("--vueltas", type=int, default=2)
+    o.add_argument("--vel", type=float, default=0.20, help="recta, m/s (0.20 = ~62 RPM de rueda)")
+    o.add_argument("--w", type=float, default=60, help="giro, grados/s (60 = W_MAX, ~47 RPM de rueda)")
     o.set_defaults(fn=cmd_odometria)
     l = sub.add_parser("lag")
     l.add_argument("--amplitud", type=float, default=30)
