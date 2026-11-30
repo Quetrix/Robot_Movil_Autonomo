@@ -167,7 +167,7 @@ class Mapa(unittest.TestCase):
     def test_puertas(self):
         for p in mapa.PUERTAS:
             a, b = p.conos()
-            self.assertAlmostEqual(math.dist(a, b), 0.5)
+            self.assertAlmostEqual(math.dist(a, b), config.CONO_SEPARACION_M)
         self.assertEqual(mapa.objetivos()[-1]["tipo"], "fin")
 
 

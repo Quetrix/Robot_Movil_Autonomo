@@ -12,6 +12,8 @@ de cada puerta y despues se guia con los conos que ve la camara.
 python3 mapa.py dibuja el mapa en mapa.png para revisarlo.
 """
 import math
+
+import config
 from dataclasses import dataclass
 
 
@@ -31,7 +33,8 @@ class Puerta:
         """Punto a distancia d del centro a lo largo del cruce (d < 0: antes de la puerta)."""
         return (self.x + d * math.cos(self.rumbo), self.y + d * math.sin(self.rumbo))
 
-    def conos(self, separacion=0.5):
+    def conos(self, separacion=None):
+        separacion = config.CONO_SEPARACION_M if separacion is None else separacion
         nx, ny = -math.sin(self.rumbo), math.cos(self.rumbo)
         h = separacion / 2
         return [(self.x + h * nx, self.y + h * ny), (self.x - h * nx, self.y - h * ny)]

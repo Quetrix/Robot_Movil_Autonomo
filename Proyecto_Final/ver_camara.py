@@ -72,7 +72,7 @@ select,input{background:#222;color:#ddd;border:1px solid #555;font-size:15px;pad
 <button onclick="llamar('/deshacer')">Deshacer ultimo</button>
 <button onclick="llamar('/borrar')">Volver a lo guardado</button>
 <button onclick="guardar()"><b>Guardar en el perfil</b></button></div>
-<div class="fila">Alto del cono <input id="alto" size="5"> m &nbsp; Separacion de puerta <input id="sep" size="5"> m (centro a centro)
+<div class="fila">Alto del cono <input id="alto" size="5"> m &nbsp; Espacio libre entre conos <input id="sep" size="5"> m
 <button onclick="ajustes()">Aplicar</button></div>
 <div id="diag">...</div>
 <div id="estado">...</div>
@@ -204,7 +204,7 @@ def diagnostico(conos, puerta, cfg):
     """Una linea que explica por que hay o no hay puerta."""
     sep_ok = V.config.CONO_SEPARACION_M
     tol = V.config.CONO_SEPARACION_TOL_M
-    base = "alto cono %.3f m, puerta %.2f+-%.2f m" % (cfg["alto_cono_m"], sep_ok, tol)
+    base = "alto cono %.3f m, conos a %.2f+-%.2f m entre centros (50 cm libres)" % (cfg["alto_cono_m"], sep_ok, tol)
     if not conos:
         return "0 conos: el color no los separa del fondo (revisa la Mascara y calibra el perfil)  [%s]" % base
     lista = ", ".join("%.2f m%s" % (c["dist"], " (cortado)" if c.get("cortado") else "") for c in conos)
@@ -294,7 +294,7 @@ class Servidor:
                 "conos": len(r["conos"]), "puerta": bool(r["puerta"]), "mensaje": msg,
                 "perfil": cfg["perfil"], "perfiles": sorted(cfg["perfiles"]),
                 "sin_guardar": guardado.get("hsv_min") != cfg["hsv_min"] or guardado.get("hsv_max") != cfg["hsv_max"],
-                "alto_cono": cfg["alto_cono_m"], "separacion": V.config.CONO_SEPARACION_M,
+                "alto_cono": cfg["alto_cono_m"], "separacion": round(V.config.CONO_SEPARACION_M - V.config.CONO_BASE_M, 3),
                 "manchas": len(r.get("manchas", [])),
                 "diagnostico": diagnostico(r["conos"], r["puerta"], cfg)}
 
@@ -343,8 +343,8 @@ class Servidor:
     def ajustes(self, alto, sep):
         if 0.05 <= alto <= 1.0:
             self.v.cfg["alto_cono_m"] = alto
-        if 0.2 <= sep <= 2.0:
-            V.config.CONO_SEPARACION_M = sep
+        if 0.1 <= sep <= 2.0:                              # espacio libre -> entre centros
+            V.config.CONO_SEPARACION_M = sep + V.config.CONO_BASE_M
         self.mensaje = "alto %.3f m (se guarda con el perfil), separacion %.2f m (solo en esta sesion; fija en config.py)" % (
             self.v.cfg["alto_cono_m"], V.config.CONO_SEPARACION_M)
         return self.estado()

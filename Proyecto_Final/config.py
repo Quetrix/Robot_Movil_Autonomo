@@ -55,8 +55,10 @@ CAMARA_FPS = 30
 CAMARA_PROCESAR_HZ = 15       # no subir: a 30 fps la exposicion maxima baja a 33 ms y con el HSV actual (V >= 248) probablemente se pierden conos
 CAMARA_FOV_H_DEG = 60.0       # [MEDIR] calibrar.py camara (objeto de ancho conocido)
 CONO_ALTO_M = 0.23            # definitivo (30 nov): alto 23 cm, base 13.5 cm, punta 2.5 cm
-CONO_SEPARACION_M = 0.50      # definitivo: exactamente 50 cm entre centros
-CONO_SEPARACION_TOL_M = 0.15  # (antes 0.22) la separacion es exacta: menos parejas falsas
+CONO_BASE_M = 0.135           # diametro de la base del cono
+CONO_LIBRE_M = 0.50           # definitivo: 50 cm LIBRES entre las bases
+CONO_SEPARACION_M = CONO_LIBRE_M + CONO_BASE_M   # 0.635 m entre centros
+CONO_SEPARACION_TOL_M = 0.25  # amplio a proposito (0.39-0.89 m): importa pasar entre ellos, no la medida exacta
 ARUCO_LADO_M = 0.10           # definitivo: 10 x 10 cm, base del codigo a 22.5 cm del piso (centro a 27.5 cm)
 ARUCO_DICCIONARIOS = ("DICT_ARUCO_ORIGINAL",)   # marcador de la prueba: ORIGINAL, ID 1 (foto del 26 nov)
 ARUCO_CADA_N_CUADROS = 3      # fuera de la fase final se busca ArUco solo 1 de cada N

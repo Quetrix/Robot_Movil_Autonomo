@@ -216,6 +216,7 @@ Después de cada prueba o cambio:
 Lo más reciente arriba.
 
 ### 30 nov 2026 (Esteban)
+- **15:45:** los 50 cm de las puertas son **espacio libre** entre las bases: `CONO_SEPARACION_M` = 0.50 + 0.135 = 0.635 m entre centros, con tolerancia amplia (±0.25) porque importa pasar entre los conos, no la medida. En el visor se escribe el espacio libre. Con V min ≥ 240 solo se detecta la franja más brillante del cono (cajas angostas, distancias falsas): calibrar con el botón Auto, que baja la exposición.
 - **15:40, detección con sol y piso pulido.** Los rangos guardados con sol (S ≥ 5, V ≥ 245) detectaban "todo lo blanco": la cámara estaba sobreexpuesta y el cono salía quemado.
   - **Controles de cámara por perfil** (exposición, ganancia, brillo; `v4l2-ctl`, instalar `v4l-utils`). Panel "Cámara" en el visor y botón **"2. Auto"**: con un recuadro sobre un cono, prueba exposiciones y se queda con la que deja más naranja sin quemar, y calcula el color.
   - **Detección:** se corta el reflejo del cono en el piso pulido (cono + reflejo = rombo que no pasaba la forma); se unen las dos mitades de un cono partido por el brillo vertical; se separan dos conos pegados (dos puntas); se aceptan conos cortados por el borde lateral; las manchas del color sin forma de cono quedan como "manchas" (recuadro celeste con "?").
