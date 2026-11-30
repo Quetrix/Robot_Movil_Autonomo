@@ -19,6 +19,7 @@ Navegación, visión, odometría, diagnóstico y grabación de datos para la pru
 
 | Archivo | Qué hace |
 |---|---|
+| `ayuda.py` | Ayuda de todos los programas: `python3 ayuda.py` lista; `python3 ayuda.py PROGRAMA [SUBCOMANDO]` detalle; `-t` todo, `-o` opciones completas |
 | `robot.py` | Programa de la prueba: espera el botón, recorre las puertas, esquiva y se estaciona en el ArUco |
 | `navegacion.py` | Máquina de estados por comportamientos (RUTA, BUSCAR, ALINEAR, CRUZAR, EVITAR, ESTACIONAR) |
 | `mapa.py` | Croquis del enunciado como datos: puertas, ruta, inicio, fin, obstáculos fijos (`python3 mapa.py` lo dibuja) |
@@ -56,6 +57,7 @@ OpenCV de apt (4.6 en Bookworm) sirve: `vision.py` usa la API de ArUco vieja o n
 
 ```bash
 cd ~/Robot_Movil_Autonomo/Proyecto_Final
+python3 ayuda.py                      # qué se puede correr aquí (ayuda.py diagnostico teleop = detalle)
 python3 diagnostico.py puertos        # debe listar un LOCO y un PERC
 python3 diagnostico.py monitor --barrer   # tasas, pérdidas, RPM, TF, Sharp, falda (Ctrl+C sale)
 python3 diagnostico.py teleop         # mover con el teclado; r arma, espacio para

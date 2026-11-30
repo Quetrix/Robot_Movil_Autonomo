@@ -1,6 +1,6 @@
 # Estado del robot — documento de traspaso
 
-**Última actualización:** 30 nov 2026, 17:30 (Esteban). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
+**Última actualización:** 30 nov 2026, 17:45 (Esteban). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
 
 Este archivo es el punto de partida para cualquiera del equipo que trabaje con el robot. Dice qué funciona, qué falta, cómo conectarse y qué cuidar. **Cada prueba o cambio se anota aquí** (ver [cómo mantenerlo](#cómo-mantener-este-documento)). El paso a paso de cada prueba está en [`Proyecto_Final/GUIA_PRUEBAS.md`](Proyecto_Final/GUIA_PRUEBAS.md); la arquitectura, el protocolo y el pinout, en [`Proyecto_Final/README.md`](Proyecto_Final/README.md).
 
@@ -145,6 +145,7 @@ Para forzar el hotspot aunque haya red: `sudo nmcli con up robot-ap`. Si en alg�
 
 | Comando | Para qué |
 |---|---|
+| `python3 ayuda.py` | lista de programas y subcomandos; `ayuda.py PROGRAMA [SUBCOMANDO]` detalle, `-t` todo, `-o` todas las opciones. Atajo `ayuda`: `echo "alias ayuda='python3 ~/Robot_Movil_Autonomo/Proyecto_Final/ayuda.py'" >> ~/.bashrc && source ~/.bashrc` |
 | `python3 diagnostico.py salud` | temperatura y alimentación (`throttled=0x0` es lo correcto) |
 | `python3 diagnostico.py puertos` | qué ESP32 hay en cada USB |
 | `python3 diagnostico.py monitor --barrer` | enlaces, TF, Sharp y odometría en vivo; Ctrl+C sale |
@@ -222,6 +223,7 @@ Después de cada prueba o cambio:
 Lo más reciente arriba.
 
 ### 30 nov 2026 (Esteban)
+- **17:45, `ayuda.py`:** ayuda tipo `--help` de todos los programas de `Proyecto_Final` (lista agrupada con subcomandos; detalle por programa o subcomando, con prefijos: `ayuda.py diag tel`). `pruebas/test_ayuda.py` falla si un programa ejecutable o un subcomando nuevo no está en la ayuda.
 - **17:30, respaldo del exterior: `recorrido_manual.py`.** Graba pasadas empujando el robot desarmado (el firmware sigue mandando `L` con los conteos; desarmado deja los motores libres, sin tocar el firmware). El botón marca inicio/fin. El ajuste promedia por longitud de arco y descarta pasadas alejadas, y la repetición sigue la trayectoria por odometría (persecución de punto + rumbo grabado). `sim.py` ahora acepta `A,0/1`. Simulación con 3 pasadas de 8.5 m empujadas a ~0.33 m/s: final por odometría a 2 cm del objetivo. El final real quedó a ~25 cm a 0.20 m/s (la deriva del simulador depende del tiempo) y coincidió con `--vel-grabada`. Tests en `pruebas/test_recorrido_manual.py`. Sin probar en el robot.
 - **17:35, visor revisado:** estado Guardado / SIN GUARDAR siempre correcto (incluye la cámara; perfil nuevo = sin guardar hasta Guardar), eliminar perfil, "Descartar cambios" restaura color y cámara, mensajes que caducan a los 12 s, diagnóstico corto en color (verde PUERTA / amarillo conos / rojo nada), máscara con los conos aceptados en verde, línea "robot.py usa ..." que avisa si falta un perfil. Auto: mismo algoritmo, pero espera 3 cuadros nuevos tras cada cambio de exposición (antes 0.4 s fijos: a veces medía un cuadro viejo, por eso tomaba varios intentos). Tests en `pruebas/test_visor.py`.
 - **16:45:** en el recorrido real el robot se detuvo después de P1. Causa probable: obstáculos activos afuera y los IR (Sharp, KY-032) saturados por el sol dan obstáculos falsos (la falda frena a cero). Ahora `OBSTACULOS_DESDE_PUERTA = "P3"`: afuera no frena, no esquiva, el TF queda al frente y el IR frontal se apaga; se activan al cruzar P3. RUTA avanza por odometría al punto del croquis y, a menos de 4 m de la puerta, oscila el rumbo ±30° (periodo 5 s) para buscar conos sin detenerse; si los ve, ALINEAR. Las cajas sorpresa del simulador quedaron solo dentro del aula (afuera no hay obstáculos). Simulación completa: FIN en 165 s. El botón Auto del visor volvió a la versión de las 16:20 (la de "todos los recuadros" empeoraba la calibración en el robot).

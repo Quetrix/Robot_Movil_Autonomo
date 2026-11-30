@@ -15,6 +15,7 @@ Raspberry Pi 5 (Python en `Proyecto_Final/`) maestra; dos ESP32 esclavos por USB
 - Código, comentarios y documentos en español. Valores sin medir se marcan `[MEDIR]`, `[CALIBRAR]` o `ESTIMADO`.
 - Todo se trabaja sobre `main`; la Pi solo hace `git pull`. Si cambia un firmware, subir `VERSION[]`.
 - No subir claves, IPs ni datos personales (repo público). `Proyecto_Final/registros/` y `Proyecto_Final/recorridos/` no van a git.
+- Programa nuevo o subcomando nuevo en `Proyecto_Final/`: agregarlo a `PROGRAMAS` en `ayuda.py` (`pruebas/test_ayuda.py` lo exige).
 - Pruebas sin robot: `cd Proyecto_Final && python3 -m unittest discover pruebas`; simulador: `python3 robot.py --sim`.
 
 ## Restricciones físicas que no se deben olvidar
