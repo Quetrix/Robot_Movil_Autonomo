@@ -99,8 +99,8 @@ def correr(puertas, segundos=150, **kw):
     odom_obj = odom
     reg = SimpleNamespace(evento=lambda *a: None)
     args = CP.argparse.Namespace(
-        separacion=0.5, alcance=3.5, vel=0.20, v_cruce=0.18, w_busqueda=1.0, k_pos=1.5, k_rumbo=2.0,
-        d_aprox=0.45, d_salida=0.35, tol_pos=0.06, tol_rumbo=8.0, barrido=100.0, mirar_s=1.0, confirmar=3,
+        separacion=0.5, alcance=3.5, vel=0.20, v_cruce=0.18, w_busqueda=2.0, k_pos=1.5, k_rumbo=2.0,
+        d_aprox=0.45, d_salida=0.35, tol_pos=0.06, tol_rumbo=8.0, barrido=100.0, mirar_s=1.0, confirmar=2, asentar_s=0.4, latencia=0.05, w_medir=30.0,
         perdido_s=4.0, d_ciego=0.8, radio_cruzada=0.4, alinear_s=25.0, cruzar_s=10.0, sin_avance_s=15.0)
     cz = CP.Cruzador(loco, perc, vision, odom_obj, reg, args)
     cz.verboso = False

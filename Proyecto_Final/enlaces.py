@@ -236,8 +236,10 @@ def piso_rueda(vx, vy, wz, v_min=None):
     """Escala (vx, vy, wz) para que la rueda mas rapida pida al menos v_min (m/s en la rueda,
     config.V_RUEDA_MIN). Mecanum: |v_rueda| <= |vx| + |vy| + L*|wz|. Por debajo del 10 % del piso
     se manda cero: una correccion minima no debe salir como un tiron a velocidad de piso."""
-    v_min = config.V_RUEDA_MIN if v_min is None else v_min
-    rueda = abs(vx) + abs(vy) + config.L_GEOM * abs(wz)
+    lineal, giro = abs(vx) + abs(vy), config.L_GEOM * abs(wz)
+    if v_min is None:
+        v_min = config.V_RUEDA_MIN_GIRO if giro > lineal else config.V_RUEDA_MIN
+    rueda = lineal + giro
     if rueda >= v_min or v_min <= 0:
         return vx, vy, wz
     if rueda < 0.1 * v_min:

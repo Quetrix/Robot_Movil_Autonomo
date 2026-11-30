@@ -34,6 +34,10 @@ RPM_MAX = 120.0
 # distinto de cero cuya rueda mas rapida pida menos que esto se escala hacia arriba manteniendo la
 # direccion (enlaces.piso_rueda). 0.15 m/s = ~47 RPM. [AJUSTAR] si en el piso sigue sin arrancar.
 V_RUEDA_MIN = 0.15
+# Girar en el sitio pide mucho mas torque (rodillos arrastrando): 45 y 60 grados/s (39-47 RPM) no
+# completaron ni media vuelta en el piso. Si el comando es sobre todo giro, el piso es este.
+# 0.30 m/s en rueda = ~94 RPM = 115 grados/s en el sitio. [AJUSTAR] con la prueba de giro.
+V_RUEDA_MIN_GIRO = 0.30
 IR_FRENTE_HABILITADO = True   # False si el KY-032 frontal no esta conectado (GPIO34 flotante)
 
 # ---------------------------------------------------------------- percepcion
@@ -63,7 +67,7 @@ ROBOT_LARGO_M = 0.20
 V_CRUCERO = 0.20              # ~66 RPM de rueda (radio 0.029)
 V_CRUCE = 0.15
 V_APROX = 0.15               # (antes 0.08 = 26 RPM: no arranca; ver V_RUEDA_MIN)
-W_MAX = math.radians(60)
+W_MAX = math.radians(120)     # (antes 60: el giro en el sitio no arrancaba)
 K_POS = 1.2                   # [1/s] ganancia de posicion
 K_RUMBO = 2.0                 # [1/s] ganancia de rumbo
 D_APROX_PUERTA = 0.60         # punto de alineacion antes del centro de la puerta

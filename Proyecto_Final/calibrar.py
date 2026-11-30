@@ -160,11 +160,20 @@ def cmd_pi(args):
 
 
 # ------------------------------------------------------------------ odometria
-def mover(loco, odom, vx, vy, wz, hasta):
-    """Comanda hasta que hasta(odom) sea verdadero."""
+def mover(loco, odom, vx, vy, wz, hasta, quieto_s=2.0):
+    """Comanda hasta que hasta(odom) sea verdadero. Si la pose no cambia en quieto_s, se detiene
+    y avisa (el robot se trabo: subir la velocidad, no esperar)."""
+    ultimo, t_mov = odom.pose_odom(), time.monotonic()
     while not hasta(odom):
         loco.velocidad(vx, vy, wz)
         time.sleep(config.PERIODO_CMD_S)
+        p = odom.pose_odom()
+        if math.hypot(p[0] - ultimo[0], p[1] - ultimo[1]) > 0.005 or abs(p[2] - ultimo[2]) > math.radians(1):
+            ultimo, t_mov = p, time.monotonic()
+        elif time.monotonic() - t_mov > quieto_s:
+            loco.velocidad(0, 0, 0)
+            raise SystemExit("!! El robot no se movio en %.0f s: se detuvo la prueba. Repetir con mas "
+                             "velocidad (--vel / --w) o revisar baterias." % quieto_s)
     loco.velocidad(0, 0, 0)
     time.sleep(1.0)
 
@@ -345,7 +354,7 @@ def main():
     o.add_argument("--distancia", type=float, default=2.0)
     o.add_argument("--vueltas", type=int, default=2)
     o.add_argument("--vel", type=float, default=0.20, help="recta, m/s (0.20 = ~62 RPM de rueda)")
-    o.add_argument("--w", type=float, default=60, help="giro, grados/s (60 = W_MAX, ~47 RPM de rueda)")
+    o.add_argument("--w", type=float, default=120, help="giro, grados/s (120 = ~98 RPM de rueda)")
     o.set_defaults(fn=cmd_odometria)
     l = sub.add_parser("lag")
     l.add_argument("--amplitud", type=float, default=30)
