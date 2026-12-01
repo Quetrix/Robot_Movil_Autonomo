@@ -1,7 +1,7 @@
 """Parte 3 de robot_total.py: ADENTRO del laboratorio F3-03 (1 dic, tarde).
 
 Objetivo: cruzar P4, luego P5, y llegar al ArUco del Fin; para cuando el TF-Luna mide menos de
---paro-aruco (0.30 m). Aqui si hay obstaculos (los pone el profesor): se esquivan.
+--paro-aruco (0.25 m). Aqui si hay obstaculos (los pone el profesor): se esquivan.
 
 Es explorar_aula.py (diagrama "Busqueda y navegacion hacia un objetivo": BUSCAR, BARRIDO, ACERCARSE,
 ATRAVESAR, AVANZAR, AVANZAR_B, EVITAR, ESCAPAR) SIN CAMBIAR SU LOGICA, con estos agregados:
@@ -21,7 +21,7 @@ ATRAVESAR, AVANZAR, AVANZAR_B, EVITAR, ESCAPAR) SIN CAMBIAR SU LOGICA, con estos
                 croquis delante del marcador (P5 esta en el pasillo que baja al Fin). Despues de P5:
   IR_ARUCO      con el marcador a la vista va hacia el (esquiva obstaculos solo lejos: el marcador
                 esta en la pared); a menos de --d-fijar-tf fija el TF-Luna al frente; FIN cuando
-                el TF-Luna mide < --paro-aruco 3 lecturas seguidas (o, sin TF, la camara < 0.35 m).
+                el TF-Luna mide < --paro-aruco (0.25 m) 3 lecturas seguidas (o, sin TF, la camara < 0.35 m).
                 Sin marcador: BUSCAR/BARRIDO/AVANZAR_B hacia el Fin del croquis.
   FIN           quieto.
 """
@@ -35,6 +35,8 @@ import mapa
 import odometria as O
 from odometria import a_global, a_local, envolver
 
+V_ADENTRO = 0.17          # m/s al avanzar, cruzar, explorar y esquivar (los motores no arrancan bajo ~0.15)
+PARO_ARUCO_M = 0.25       # TF-Luna frente al ArUco: FIN
 ESTADOS_PROPIOS = ("GIRO_INICIAL", "IR_ARUCO", "FIN")
 OBJETIVOS = ("P4", "P5", "FIN")
 
@@ -57,6 +59,8 @@ class Adentro(EA.Explorador):
         self._tf_fijo = False
         self._psi_giro = None
         self.fin = None                    # motivo del FIN
+        if getattr(args, "vel_adentro", None):
+            args.vel = args.v_cruce = args.v_explorar = args.v_evitar = args.vel_adentro
         self.descartes = 0
         cal = O.cargar_calibracion(getattr(args, "piso_adentro", "aula")) or O.cargar_calibracion("afuera") or {}
         self.sobrepaso_rad = math.radians(cal.get("sobrepaso_giro_grados", 8.0))
@@ -314,7 +318,8 @@ class Adentro(EA.Explorador):
 
 def opciones(p):
     EA.opciones(p)
-    p.set_defaults(perfil="adentro")
+    # adentro mas lento que explorar_aula.py (0.34/0.32/0.32/0.20): 0.17 m/s, cerca del piso de los motores (0.15)
+    p.set_defaults(perfil="adentro", vel=V_ADENTRO, v_cruce=V_ADENTRO, v_explorar=V_ADENTRO, v_evitar=V_ADENTRO)
     g = p.add_argument_group("adentro")
     g.add_argument("--giro-inicial", type=float, default=45.0, help="giro al empezar, grados (+ = izquierda): 45")
     g.add_argument("--w-inicial", type=float, default=2.0, help="velocidad del giro inicial, rad/s (la de la calibracion)")
@@ -322,7 +327,9 @@ def opciones(p):
     g.add_argument("--entrada", type=float, default=0.7, help="sin P3 vista por Afuera: el robot empieza esto pasando P3, m (ESTIMADO)")
     g.add_argument("--radio-mapa", type=float, default=2.0, help="puerta o cono a mas de esto de lo esperado y mas cerca de otra: no, m")
     g.add_argument("--sin-mapa", action="store_true", help="sin croquis: explorar_aula.py puro (cuenta puertas y busca el ArUco)")
-    g.add_argument("--paro-aruco", type=float, default=0.30, help="TF-Luna a menos de esto frente al ArUco: FIN, m")
+    g.add_argument("--paro-aruco", type=float, default=PARO_ARUCO_M, help="TF-Luna a menos de esto frente al ArUco: FIN, m (%.2f)" % PARO_ARUCO_M)
+    g.add_argument("--vel-adentro", type=float, default=None,
+                   help="una sola velocidad para vel, v-cruce, v-explorar y v-evitar, m/s (por defecto %.2f cada una)" % V_ADENTRO)
     g.add_argument("--d-fijar-tf", type=float, default=1.2, help="ArUco a menos de esto: TF-Luna fijo al frente y sin esquivar, m")
     g.add_argument("--aruco-id", type=int, default=-1, help="solo este ID (-1 = cualquiera; el de la prueba es 1)")
 
