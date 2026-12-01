@@ -35,11 +35,30 @@ class FaldaPostes:
         return libre
 
 
+def pared(a, b, paso=0.05):
+    """Pared recta como fila de postes delgados."""
+    n = max(1, int(math.dist(a, b) / paso))
+    return [(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n, 0.03) for i in range(n + 1)]
+
+
+class MundoConParedes(Mundo):
+    """No deja pasar el robot a traves de los postes (choque = no se mueve)."""
+    postes = ()
+
+    def mover(self, cmd):
+        antes = (list(self.pose), list(self.odom))
+        super().mover(cmd)
+        if any(math.dist(self.pose[:2], p[:2]) < p[2] + config.ROBOT_LARGO_M / 2 for p in self.postes):
+            self.pose[:], self.odom[:] = antes          # choca: se queda (y las ruedas no avanzan)
+            self.camino.pop()
+
+
 def correr(puertas, segundos=120, postes=(), lista=(), ciego=0.0):
     reloj = Reloj()
     falso = SimpleNamespace(monotonic=reloj.monotonic)
     CP.time = EX.time = falso
-    m = Mundo(puertas, sep=config.CONO_SEPARACION_M)
+    m = MundoConParedes(puertas, sep=config.CONO_SEPARACION_M)
+    m.postes = list(postes)
     loco = SimpleNamespace(armado=False, velocidad=lambda *c: None, ir_frente=False)
     perc = SimpleNamespace(keepalive=lambda: None, ir_trasero=False)
     vision = SimpleNamespace(resultado={"t": 0.0, "conos": [], "puerta": None, "aruco": None})
@@ -66,8 +85,6 @@ def correr(puertas, segundos=120, postes=(), lista=(), ciego=0.0):
             m.min_dist_cono = min(m.min_dist_cono, math.dist((px, py), m.pose[:2]) - r + 0.0575)
         reloj.t += DT
         n += 1
-        if ex.estado in ("TERMINADO", "BLOQUEADO"):
-            break
     return ex, m, estados
 
 
@@ -96,10 +113,34 @@ class TestExplorarAula(unittest.TestCase):
         self.assertTrue(m.cruzo(m.puertas[0]))
         self.assertGreater(m.min_dist_cono, 0.16)
 
-    def test_sin_nada_termina(self):
+    def test_sin_nada_sigue_explorando(self):
         ex, m, estados = correr([], segundos=200)
-        self.assertEqual(ex.estado, "TERMINADO")
-        self.assertIn("AVANZAR_B", estados)
+        self.assertNotIn("TERMINADO", estados)
+        self.assertGreater(estados.count("AVANZAR_B"), 3)
+        self.assertGreater(m.recorrido, 3.0)
+
+    def test_pared_enfrente_nunca_se_queda(self):
+        # pared en x = 1.0 (de y = -3 a 3), sin conos: debe seguir explorando sin atravesarla
+        ex, m, estados = correr([], segundos=150, postes=pared((1.0, -3.0), (1.0, 3.0)))
+        self.assertNotIn("BLOQUEADO", estados)
+        self.assertNotIn("TERMINADO", estados)
+        self.assertLess(max(x for x, _ in m.camino), 1.0 - config.ROBOT_LARGO_M / 2 + 0.02)
+        self.assertGreater(m.recorrido, 2.0)
+
+    def test_esquina_usa_lateral_o_reversa(self):
+        # esquina: pared enfrente y a la izquierda, puerta a la derecha detras de la esquina
+        postes = pared((0.7, -0.3), (0.7, 1.5)) + pared((-1.0, 0.5), (0.7, 0.5))
+        ex, m, estados = correr([(0.0, -1.6, -90)], segundos=150, postes=postes)
+        self.assertNotIn("BLOQUEADO", estados)
+        self.assertLess(max(x for x, _ in m.camino), 0.7 - config.ROBOT_LARGO_M / 2 + 0.02)
+        self.assertTrue(m.cruzo(m.puertas[0]))
+
+    def test_objetivo_tapado_se_abandona_y_sigue(self):
+        # puerta detras de una pared de 3 m: la deja, explora, rodea la pared y termina cruzandola
+        ex, m, estados = correr([(2.0, 0.0, 0)], segundos=150, postes=pared((1.2, -1.5), (1.2, 1.5)))
+        self.assertIn("ESCAPAR", estados)
+        self.assertNotIn("BLOQUEADO", estados)
+        self.assertTrue(m.cruzo(m.puertas[0]))
 
     def test_esquiva_obstaculo_y_cruza(self):
         ex, m, estados = correr([(2.0, 0.0, 0)], segundos=60, postes=[(0.9, 0.0, 0.10)])

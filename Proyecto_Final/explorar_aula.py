@@ -14,12 +14,19 @@ de la puerta en odom, giro a vistas quieto).
   ATRAVESAR  por la normal de la puerta; si va corrido de lado antes de la linea de conos, primero
              se centra en lateral y luego avanza.
   AVANZAR    tras cruzar, se aleja --d-avance y vuelve a BUSCAR.
-  AVANZAR_B  sin nada en el barrido: avanza --d-explorar y repite el barrido. Si ve algo mientras
-             avanza, va hacia eso. --max-exploraciones seguidas sin nada: TERMINADO.
+  AVANZAR_B  sin nada en el barrido: avanza --d-explorar hacia la vista MAS LIBRE del barrido (la de
+             enfrente si tiene > 1 m libre) y repite el barrido. Si ve algo mientras avanza, va hacia
+             eso. Cada --giro-cada barridos seguidos sin nada da media vuelta (el barrido solo cubre
+             +-90). No termina nunca solo: se detiene con el boton o Ctrl+C.
   EVITAR     algo a menos de --d-obst en la direccion de avance (falda: TF-Luna barriendo + Sharp
              a +-45, y el KY-032 frontal; los conos del objetivo no cuentan): se desplaza en diagonal
-             (+-60) hacia el lado mas libre y retoma el objetivo. Mas de --max-evitar esquives para el
-             mismo objetivo: BLOQUEADO.
+             (+-60) hacia el lado mas libre y retoma el objetivo. Si ese lado se tapa prueba el otro;
+             si los dos estan tapados, ESCAPAR.
+  ESCAPAR    nunca se queda bloqueado: lateral puro (+-90) hacia el lado libre; si no puede, reversa
+             --d-reversa; luego gira hacia el lado mas libre (90 grados, o 180 si todo el frente esta
+             tapado) y vuelve a BUSCAR. Entra aqui si: EVITAR no tiene salida, el objetivo ya llevo
+             --max-evitar esquives (se ignora ese objetivo --olvido-s segundos), el avance de
+             exploracion choca enseguida, o el robot no avanza (--atasco-s) aunque se le pida.
 
 LIDAR: el TF-Luna barre +-BARRIDO_AMPLITUD_DEG (config.py) a BARRIDO_VEL_DPS para la falda.
 --sin-barrido lo deja fijo al frente (plan B si el cable del servo falla).
@@ -40,8 +47,9 @@ ESTADOS
                   BARRIDO ----------------+
                     | nada
                     v
-                  AVANZAR_B --> BARRIDO ... (o TERMINADO)
+                  AVANZAR_B --> BARRIDO ... (sigue explorando)
   ACERCARSE / ATRAVESAR --obstaculo--> EVITAR --libre--> objetivo
+  EVITAR sin salida / muchos esquives / atascado --> ESCAPAR (lateral, reversa, giro) --> BUSCAR
 """
 import math
 import signal
@@ -55,7 +63,7 @@ from odometria import a_global, a_local, envolver
 from registro import Registro
 
 QUIETOS = ("BUSCAR", "BARRIDO")
-ACTIVOS = QUIETOS + ("ACERCARSE", "ATRAVESAR", "AVANZAR", "AVANZAR_B", "EVITAR")
+ACTIVOS = QUIETOS + ("ACERCARSE", "ATRAVESAR", "AVANZAR", "AVANZAR_B", "EVITAR", "ESCAPAR")
 
 
 def presupuesto(vx, vy, wz):
@@ -80,9 +88,24 @@ class Explorador(CP.Cruzador):
         self._conos_obs = []
         self._wz_prev = 0.0
         self._lado = 1
+        self._lados_probados = 0
         self._previo = None
+        self.ignoradas = []               # [(centro odom, hasta t)] objetivos abandonados por obstaculos
+        self._libres = {}                 # rumbo odom de cada vista del barrido -> pasillo libre al frente
+        self._rumbo_explorar = None
+        self._esc = None                  # datos de ESCAPAR
+        self._t_mov = (0.0, 0.0)          # (t, recorrido) para detectar atasco
 
     # ------------------------------------------------------------ vision
+    def _ignorada(self, c):
+        ahora = time.monotonic()
+        self.ignoradas = [(q, t) for q, t in self.ignoradas if t > ahora]
+        return any(math.dist(c, q) < 0.5 for q, _ in self.ignoradas)
+
+    def _ver(self, pose):
+        puertas, hubo = super()._ver(pose)
+        return [p for p in puertas if not self._ignorada(p["c"])], hubo
+
     def _cono_cercano(self, pose):
         """Cono suelto mas cercano del cuadro actual, en odom (sin los de puertas cruzadas ni descartados)."""
         mejor = None
@@ -90,7 +113,8 @@ class Explorador(CP.Cruzador):
             if "xr" not in k or k["dist"] > self.a.alcance:
                 continue
             c = a_global(pose, (k["xr"], k["yr"]))
-            if any(math.dist(c, q) < 0.6 for q in self.cruzadas) or any(math.dist(c, q) < 0.45 for q in self.descartados):
+            if any(math.dist(c, q) < 0.6 for q in self.cruzadas) or any(math.dist(c, q) < 0.45 for q in self.descartados) \
+                    or self._ignorada(c):
                 continue
             if mejor is None or k["dist"] < mejor[1]:
                 mejor = (c, k["dist"])
@@ -111,11 +135,13 @@ class Explorador(CP.Cruzador):
         return p if self._cand[1] >= self.a.confirmar else None
 
     # ------------------------------------------------------------ transiciones
-    def _barrer_desde(self, estado, motivo, yaw0, vistas_deg, alrededor=False):
+    def _barrer_desde(self, estado, motivo, yaw0, vistas_deg, alrededor=False, conservar_libres=False):
         self._a_buscar_datos(yaw0)
         self.vistas = [math.radians(v) for v in vistas_deg]
         self.alrededor_cono = alrededor
         self._conos_obs = []
+        if not conservar_libres:
+            self._libres = {}
         self.cambiar(estado, motivo)
 
     def _a_buscar(self, motivo, pose):
@@ -139,10 +165,22 @@ class Explorador(CP.Cruzador):
         self.cambiar("ACERCARSE", "cono %s a %.2f m, %+.0f grados" % (motivo, math.hypot(x, y), math.degrees(math.atan2(y, x))))
 
     def _a_avanzar_b(self, motivo, pose):
+        """Elige hacia donde explorar con lo que la falda vio en cada vista del barrido."""
         self.exploraciones += 1
-        if self.exploraciones > self.a.max_exploraciones:
-            return self.cambiar("TERMINADO", "%d barridos sin conos (cruzadas %d)" % (self.a.max_exploraciones, len(self.cruzadas)))
-        self._yaw_av, self._r0 = self.yaw0, self.odom.recorrido   # hacia donde miraba antes del barrido
+        frente = self._libres.get(round(self.yaw0, 3))
+        rumbo = self.yaw0
+        if self.exploraciones % self.a.giro_cada == 0:
+            rumbo = envolver(self.yaw0 + math.pi)        # el barrido solo cubre +-90: mirar atras
+            motivo += "; media vuelta (%d barridos sin nada)" % self.exploraciones
+        elif self._libres and (frente is None or frente < self.a.d_libre_explorar):
+            mejor = max(self._libres.items(), key=lambda kv: (min(kv[1], 3.0), -abs(envolver(kv[0] - self.yaw0))))
+            if mejor[1] < self.a.d_obst + 0.15:          # todo el frente tapado: media vuelta
+                rumbo = envolver(self.yaw0 + math.pi)
+                motivo += "; frente tapado, media vuelta"
+            else:
+                rumbo = mejor[0]
+                motivo += "; voy a %+.0f grados (%.2f m libres)" % (math.degrees(envolver(rumbo - self.yaw0)), min(mejor[1], 9.99))
+        self._yaw_av, self._r0, self._t_av = rumbo, self.odom.recorrido, None
         self.cambiar("AVANZAR_B", motivo)
 
     def _retomar(self, pose, motivo):
@@ -170,18 +208,22 @@ class Explorador(CP.Cruzador):
         return libre
 
     def _bloqueado(self, pose, direccion):
-        """True si entro a EVITAR (o BLOQUEADO). Se llama antes de cada movimiento."""
+        """True si entro a EVITAR (o ESCAPAR). Se llama antes de cada movimiento."""
         libre = self._libre(pose, direccion)
         if libre >= self.a.d_obst:
             return False
         self.cmd = (0.0, 0.0, 0.0)
         self.esquives += 1
         if self.esquives > self.a.max_evitar:
-            self.cambiar("BLOQUEADO", "%d esquives para el mismo objetivo (algo a %.2f m)" % (self.esquives - 1, libre))
-            return True
+            meta = self.puerta["c"] if self.puerta else (self.cono["c"] if self.cono else None)
+            if meta is not None:
+                self.ignoradas.append((meta, time.monotonic() + self.a.olvido_s))
+            return self._a_escapar("%d esquives para el mismo objetivo: lo dejo %.0f s y exploro" % (
+                self.esquives - 1, self.a.olvido_s), pose)
         izq = self._libre(pose, math.radians(60))
         der = self._libre(pose, math.radians(-60))
         self._lado = 1 if izq >= der else -1
+        self._lados_probados = 0
         self._r0, self._t_lado = self.odom.recorrido, time.monotonic()
         self._previo = self.estado
         self._foto("obstaculo")
@@ -224,6 +266,8 @@ class Explorador(CP.Cruzador):
                         "c": (sum(p["c"][0] for p in iguales) / n, sum(p["c"][1] for p in iguales) / n),
                         "u": math.atan2(sum(math.sin(p["u"]) for p in iguales), sum(math.cos(p["u"]) for p in iguales)),
                         "conos": ultima["conos"], "t": ultima["t"]}, pose, "(%s %+.0f)" % (self.estado, grados))
+        if self.falda is not None:
+            self._libres[round(objetivo, 3)] = self._libre(pose, 0.0)
         mirar = self.a.mirar_s * (1.5 if self.i_vista == 0 else 1.0)
         self.nota = "%s: mirando a %+.0f (%d/%d con puerta, %d con cono)" % (
             self.estado, grados, sum(p is not None for p in self.obs), len(self.obs), len(self._conos_obs))
@@ -241,7 +285,8 @@ class Explorador(CP.Cruzador):
             self.sub, self.t_sub, self._err_prev = "girar", ahora, None
             return
         if self.estado == "BUSCAR":
-            return self._barrer_desde("BARRIDO", "nada al frente", self.yaw0, [30, -30, 60, -60, 90, -90])
+            return self._barrer_desde("BARRIDO", "nada al frente", self.yaw0, [30, -30, 60, -60, 90, -90],
+                                      conservar_libres=True)
         if self.alrededor_cono:
             return self._barrer_desde("BARRIDO", "cono sin pareja", pose[2], [0, 30, -30, 60, -60, 90, -90])
         self._a_avanzar_b("nada en el barrido: avanzo %.1f m" % self.a.d_explorar, pose)
@@ -364,6 +409,8 @@ class Explorador(CP.Cruzador):
         elif ahora - self.t_estado > 10:
             fin = "10 s avanzando (%.2f m)" % hecho
         if fin:
+            if libre < self.a.d_obst and hecho < 0.15:   # ni arranco: algo enfrente, salir de ahi
+                return self._a_escapar("explorando, " + fin, pose)
             return self._barrer_desde("BARRIDO", fin, self._yaw_av, [0, 30, -30, 60, -60, 90, -90])
         rel = envolver(self._yaw_av - pose[2])
         if abs(rel) > math.radians(30):                  # termino el barrido mirando a un lado: primero gira
@@ -378,13 +425,12 @@ class Explorador(CP.Cruzador):
         if self.puerta:
             self._fundir(puertas)
         rumbo_lat = self._lado * math.radians(60)
-        if self._libre(pose, rumbo_lat) < 0.12:          # ese lado tambien esta ocupado
-            if ahora - self._t_lado > 0.5:
-                self._lado, self._t_lado = -self._lado, ahora
-                self.reg.evento("EVITAR: lado bloqueado, cambio de lado")
-            atras = getattr(self.perc, "ir_trasero", False)
-            self.cmd = (0.0, 0.0, 0.0) if atras else (-0.15, 0.0, 0.0)
-            self.nota = "retrocediendo"
+        if self._libre(pose, rumbo_lat) < 0.12:          # ese lado esta ocupado
+            if self._lados_probados >= 1:
+                return self._a_escapar("EVITAR sin salida por ningun lado", pose)
+            self._lados_probados += 1
+            self._lado, self._t_lado = -self._lado, ahora
+            self.reg.evento("EVITAR: lado bloqueado, pruebo el otro")
             return
         v = self.a.v_evitar
         self.cmd = (v * math.cos(rumbo_lat), v * math.sin(rumbo_lat), 0.0)
@@ -398,6 +444,63 @@ class Explorador(CP.Cruzador):
         self.nota = "lateral %.2f m, paso libre %.2f m" % (movido, min(libre, 9.99))
         if (libre > config.D_LIBRE_OBST and movido > 0.10) or movido > self.a.max_lateral or ahora - self.t_estado > 12:
             self._retomar(pose, "retomo el objetivo (lateral %.2f m)" % movido)
+
+    # ------------------------------------------------------------ escapar (nunca bloqueado)
+    def _a_escapar(self, motivo, pose):
+        izq = self._libre(pose, math.radians(90))
+        der = self._libre(pose, math.radians(-90))
+        lado = 1 if izq >= der else -1
+        self._esc = {"fase": "lateral", "lado": lado, "r0": self.odom.recorrido, "t0": time.monotonic(),
+                     "probados": 0, "yaw0": pose[2]}
+        self._foto("escapar")
+        self.cmd = (0.0, 0.0, 0.0)
+        self.cambiar("ESCAPAR", "%s (izq %.2f, der %.2f)" % (motivo, min(izq, 9.99), min(der, 9.99)))
+        return True
+
+    def _fase(self, fase, ahora):
+        e = self._esc
+        e["fase"], e["r0"], e["t0"] = fase, self.odom.recorrido, ahora
+        self.reg.evento("ESCAPAR: " + fase)
+
+    def _escapar(self, ahora, pose, puertas, hubo):
+        e = self._esc
+        movido = self.odom.recorrido - e["r0"]
+        t = ahora - e["t0"]
+        if e["fase"] == "lateral":
+            rumbo = e["lado"] * math.pi / 2
+            if self._libre(pose, rumbo) < 0.12 or (t > 1.5 and movido < 0.03):   # tapado o no se mueve
+                if e["probados"] == 0:
+                    e["probados"], e["lado"] = 1, -e["lado"]
+                    return self._fase("lateral (otro lado)", ahora)
+                return self._fase("reversa", ahora)
+            if movido >= self.a.d_lateral or t > 4:
+                return self._fase("girar", ahora)
+            self.cmd = (0.0, e["lado"] * self.a.v_evitar, 0.0)
+            self.nota = "lateral %s %.2f m" % ("izq" if e["lado"] > 0 else "der", movido)
+            return
+        if e["fase"] == "reversa":
+            atras = getattr(self.perc, "ir_trasero", False)
+            if atras or movido >= self.a.d_reversa or t > 3:
+                return self._fase("girar", ahora)
+            self.cmd = (-self.a.v_evitar, 0.0, 0.0)
+            self.nota = "reversa %.2f m" % movido
+            return
+        # girar: hacia el lado mas libre (o media vuelta si el frente sigue tapado)
+        if "meta" not in e:
+            izq, der = self._libre(pose, math.radians(60)), self._libre(pose, math.radians(-60))
+            frente = self._libre(pose, 0.0)
+            if max(izq, der) < self.a.d_obst + 0.15 and frente < self.a.d_obst + 0.15:
+                giro = math.pi
+            else:
+                giro = math.pi / 2 if izq >= der else -math.pi / 2
+            e["meta"] = envolver(pose[2] + giro)
+            e["t0"] = ahora
+        err = envolver(e["meta"] - pose[2])
+        if abs(err) < math.radians(12) or ahora - e["t0"] > 4:
+            self.esquives = 0
+            return self._a_buscar("(sali del obstaculo)", pose)
+        self.cmd = (0.0, 0.0, math.copysign(self.a.w_giro, err))
+        self.nota = "girando %+.0f grados" % math.degrees(err)
 
     # ------------------------------------------------------------ un paso (20 Hz)
     def paso(self):
@@ -424,12 +527,20 @@ class Explorador(CP.Cruzador):
         return self.cmd
 
     def _vigilar(self, ahora, pose):
+        """Atasco: se le pide avanzar y la odometria no se mueve (algo que los sensores no ven,
+        una rueda trabada, el borde de una mesa). Solo cuenta con comando lineal."""
         t0, d0 = self._avance
-        if self.estado in QUIETOS or self.odom.recorrido - d0 > 0.05:
+        pide = math.hypot(self.cmd[0], self.cmd[1]) > 0.05
+        if not pide or self.estado in QUIETOS or self.odom.recorrido - d0 > 0.05:
             self._avance = (ahora, self.odom.recorrido)
-        elif ahora - t0 > self.a.sin_avance_s:
+        elif ahora - t0 > self.a.atasco_s:
             self._avance = (ahora, self.odom.recorrido)
-            self._a_buscar("(%.0f s sin avanzar)" % self.a.sin_avance_s, pose)
+            if self.estado == "ESCAPAR":                 # tampoco sale escapando: siguiente fase
+                fases = {"lateral": "reversa", "reversa": "girar"}
+                if self._esc["fase"] in fases:
+                    self._fase(fases[self._esc["fase"]], ahora)
+                return
+            self._a_escapar("atascado %.0f s sin avanzar en %s" % (self.a.atasco_s, self.estado), pose)
 
     def linea(self):
         return super().linea() + "  | barridos %d  esquives %d" % (self.exploraciones, self.esquives)
@@ -449,11 +560,17 @@ def opciones(p):
     g.add_argument("--d-avance", type=float, default=0.40, help="avance despues de cruzar (ademas de --d-salida), m")
     g.add_argument("--d-explorar", type=float, default=1.0, help="avance entre barridos cuando no ve nada, m")
     g.add_argument("--v-explorar", type=float, default=0.32, help="velocidad al avanzar explorando, m/s")
-    g.add_argument("--max-exploraciones", type=int, default=4, help="barridos seguidos sin conos antes de TERMINADO")
+    g.add_argument("--giro-cada", type=int, default=3, help="cada tantos barridos seguidos sin nada da media vuelta")
+    g.add_argument("--d-libre-explorar", type=float, default=1.0,
+                   help="si al frente hay menos que esto libre, explora hacia la vista mas libre del barrido, m")
     g.add_argument("--d-obst", type=float, default=0.30, help="obstaculo a menos de esto (desde el borde): EVITAR, m")
     g.add_argument("--v-evitar", type=float, default=0.20, help="velocidad al esquivar, m/s")
     g.add_argument("--max-lateral", type=float, default=0.8, help="maximo desplazamiento en un esquive, m")
-    g.add_argument("--max-evitar", type=int, default=4, help="esquives para el mismo objetivo antes de BLOQUEADO")
+    g.add_argument("--max-evitar", type=int, default=4, help="esquives para el mismo objetivo antes de dejarlo y explorar")
+    g.add_argument("--olvido-s", type=float, default=20.0, help="tiempo que ignora un objetivo abandonado por obstaculos, s")
+    g.add_argument("--d-lateral", type=float, default=0.35, help="desplazamiento lateral al escapar, m")
+    g.add_argument("--d-reversa", type=float, default=0.30, help="reversa al escapar si no hay lateral, m")
+    g.add_argument("--atasco-s", type=float, default=4.0, help="pidiendo avance sin moverse este tiempo: ESCAPAR, s")
 
 
 def argumentos(lista=None):
@@ -514,8 +631,6 @@ def main():
                     ex.linea(), pm[0], pm[1], math.degrees(pm[2]), len(vision.resultado["conos"]),
                     getattr(vision, "fps", 0)), flush=True)
             reg.vaciar()
-            if ex.estado in ("TERMINADO", "BLOQUEADO") and args.sim:
-                break
             if args.max_s and t0 - t_ini > args.max_s:
                 break
             time.sleep(max(0.0, config.PERIODO_CMD_S - (time.monotonic() - t0)))
