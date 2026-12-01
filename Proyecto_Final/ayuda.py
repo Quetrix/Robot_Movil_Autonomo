@@ -40,8 +40,8 @@ PROGRAMAS = [
     ("PRUEBAS POR PARTES (en el robot)", [
         ("cruzar_puertas.py", "Cruza la puerta de conos que tiene enfrente y busca la siguiente, en cualquier lugar (sin croquis)",
          [], "--alto-cono 0.185  --separacion M  --sim"),
-        ("explorar_aula.py", "Interiores: puerta mas cercana, pareja de un cono suelto, avanza 1 m y vuelta completa si no ve nada, esquiva obstaculos; sin visor",
-         [], "--perfil aula_prueba  --d-obst M  --d-explorar M  --sim"),
+        ("explorar_aula.py", "Interiores, diagrama de estados: buscar, barrido +-90, acercarse a puerta o cono, atravesar, avanzar; esquiva obstaculos; sin visor",
+         [], "--perfil aula_prueba  --sin-barrido  --vel V  --d-obst M  --sim"),
         ("buscar_conos.py", "Va de cono en cono y se detiene frente a cada uno; si no ve ninguno gira",
          [], "--uno  --vel V  --sim"),
     ]),

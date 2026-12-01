@@ -35,7 +35,7 @@ class FaldaPostes:
         return libre
 
 
-def correr(puertas, segundos=120, postes=(), lista=()):
+def correr(puertas, segundos=120, postes=(), lista=(), ciego=0.0):
     reloj = Reloj()
     falso = SimpleNamespace(monotonic=reloj.monotonic)
     CP.time = EX.time = falso
@@ -54,7 +54,10 @@ def correr(puertas, segundos=120, postes=(), lista=()):
         odom.recorrido = m.recorrido
         if n == 10:
             loco.armado = True
-        vision.resultado = m.ver(reloj.t)
+        r = m.ver(reloj.t)
+        if ciego:                                   # la camara no ve conos mas cerca que esto
+            r["conos"] = [k for k in r["conos"] if k["dist"] > ciego]
+        vision.resultado = r
         cmd = ex.paso()
         m.mover(cmd if loco.armado else (0, 0, 0))
         if not estados or estados[-1] != ex.estado:
@@ -77,27 +80,37 @@ class TestExplorarAula(unittest.TestCase):
         self.assertTrue(all(m.cruzo(p) for p in m.puertas))
         self.assertGreater(m.min_dist_cono, 0.16)
 
-    def test_puerta_detras_explora_con_vuelta(self):
-        # la unica puerta queda detras: BUSCAR no la ve, avanza y la encuentra en GIRO360
-        ex, m, estados = correr([(-1.0, 0.0, 180)], segundos=90)
-        self.assertIn("GIRO360", estados)
+    def test_puerta_a_un_lado_por_barrido(self):
+        ex, m, estados = correr([(0.3, 1.4, 90)], segundos=60)
+        self.assertIn("BARRIDO", estados)
         self.assertTrue(m.cruzo(m.puertas[0]))
 
-    def test_vuelve_a_cruzar_la_misma_puerta(self):
-        ex, m, estados = correr([(1.2, 0.0, 0)], segundos=150)
-        self.assertIn("GIRO360", estados)
-        self.assertGreaterEqual(len(ex.cruzadas), 2)
+    def test_sigue_un_cono_suelto_hasta_ver_la_pareja(self):
+        # al inicio solo un cono queda en el campo de la camara (el otro a ~39 grados)
+        ex, m, estados = correr([(1.5, 0.9, 0)], segundos=60)
+        self.assertTrue(m.cruzo(m.puertas[0]))
+        self.assertGreater(m.min_dist_cono, 0.16)
+
+    def test_cruza_aunque_deje_de_ver_los_conos_de_cerca(self):
+        ex, m, estados = correr([(2.0, 0.3, 15)], segundos=60, ciego=1.2)
+        self.assertTrue(m.cruzo(m.puertas[0]))
+        self.assertGreater(m.min_dist_cono, 0.16)
 
     def test_sin_nada_termina(self):
-        ex, m, _ = correr([], segundos=200)
+        ex, m, estados = correr([], segundos=200)
         self.assertEqual(ex.estado, "TERMINADO")
+        self.assertIn("AVANZAR_B", estados)
 
     def test_esquiva_obstaculo_y_cruza(self):
-        # poste de 10 cm de radio a medio camino de la puerta
         ex, m, estados = correr([(2.0, 0.0, 0)], segundos=60, postes=[(0.9, 0.0, 0.10)])
         self.assertIn("EVITAR", estados)
         self.assertTrue(m.cruzo(m.puertas[0]))
         self.assertGreater(m.min_dist_cono, 0.10)
+
+    def test_presupuesto_de_rueda(self):
+        vx, vy, wz = EX.presupuesto(0.34, 0.0, 2.0)
+        self.assertLessEqual(abs(vx) + abs(vy) + config.L_GEOM * abs(wz),
+                             config.RPM_MAX * 2 * math.pi / 60 * config.RADIO_RUEDA + 1e-9)
 
 
 if __name__ == "__main__":
