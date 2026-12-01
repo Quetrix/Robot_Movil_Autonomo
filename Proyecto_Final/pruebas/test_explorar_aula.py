@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import config
 import cruzar_puertas as CP
 import explorar_aula as EX
-from odometria import a_local
+from odometria import a_global, a_local
 from pruebas.test_cruzar_puertas import DT, Mundo, Reloj
 
 
@@ -53,7 +53,7 @@ class MundoConParedes(Mundo):
             self.camino.pop()
 
 
-def correr(puertas, segundos=120, postes=(), lista=(), ciego=0.0):
+def correr(puertas, segundos=120, postes=(), lista=(), ciego=0.0, ocultos=()):
     reloj = Reloj()
     falso = SimpleNamespace(monotonic=reloj.monotonic)
     CP.time = EX.time = falso
@@ -74,6 +74,9 @@ def correr(puertas, segundos=120, postes=(), lista=(), ciego=0.0):
         if n == 10:
             loco.armado = True
         r = m.ver(reloj.t)
+        if ocultos:                                 # conos que la camara nunca detecta
+            r["conos"] = [k for k in r["conos"]
+                          if all(math.dist(a_global(m.pose, (k["xr"], k["yr"])), o) > 0.2 for o in ocultos)]
         if ciego:                                   # la camara no ve conos mas cerca que esto
             r["conos"] = [k for k in r["conos"] if k["dist"] > ciego]
         vision.resultado = r
@@ -147,6 +150,34 @@ class TestExplorarAula(unittest.TestCase):
         self.assertIn("EVITAR", estados)
         self.assertTrue(m.cruzo(m.puertas[0]))
         self.assertGreater(m.min_dist_cono, 0.10)
+
+    def test_cono_izquierdo_sin_pareja_pasa_por_su_derecha(self):
+        # puerta en x = 2.0; el cono derecho no se detecta nunca; el izquierdo aparece a la izquierda del cuadro
+        sep = config.CONO_SEPARACION_M
+        ex, m, estados = correr([(2.0, -0.1, 0)], segundos=60, ocultos=[(2.0, -0.1 - sep / 2)])
+        self.assertIn("RETROCEDER", estados)
+        self.assertTrue(m.cruzo(m.puertas[0]))
+        self.assertGreater(m.min_dist_cono, 0.14)
+
+    def test_cono_derecho_sin_pareja_pasa_por_su_izquierda(self):
+        sep = config.CONO_SEPARACION_M
+        ex, m, estados = correr([(2.0, 0.1, 0)], segundos=60, ocultos=[(2.0, 0.1 + sep / 2)])
+        self.assertIn("RETROCEDER", estados)
+        self.assertTrue(m.cruzo(m.puertas[0]))
+        self.assertGreater(m.min_dist_cono, 0.14)
+
+    def test_frena_cerca_de_un_objeto(self):
+        reloj = Reloj()
+        EX.time = CP.time = SimpleNamespace(monotonic=reloj.monotonic)
+        m = MundoConParedes([], sep=config.CONO_SEPARACION_M)
+        args = EX.argumentos([])
+        ex = EX.Explorador(SimpleNamespace(armado=False, ir_frente=False), SimpleNamespace(), None,
+                           SimpleNamespace(pose_odom=lambda: (0, 0, 0), recorrido=0.0), SimpleNamespace(evento=print),
+                           args, FaldaPostes(m, [(0.35, 0.0, 0.03)]))
+        vx, vy, wz = ex._frenar((0, 0, 0), (0.34, 0.0, 0.5))
+        self.assertAlmostEqual(math.hypot(vx, vy), args.v_lenta)
+        self.assertEqual(wz, 0.5)
+        self.assertEqual(ex._frenar((0, 0, 0), (0.0, 0.34, 0.0)), (0.0, 0.34, 0.0))   # de lado: libre
 
     def test_presupuesto_de_rueda(self):
         vx, vy, wz = EX.presupuesto(0.34, 0.0, 2.0)

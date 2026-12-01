@@ -8,7 +8,12 @@ de la puerta en odom, giro a vistas quieto).
   BARRIDO    quieto en cada vista: +-30, +-60, +-90 grados (cuerpo; la camara va fija al cuerpo).
   ACERCARSE  objetivo = lo primero que vea: una PUERTA (pareja de conos) o, si no, el CONO mas
              cercano. Yendo hacia un cono, en cuanto ve su pareja pasa a la puerta. Si llega al cono
-             y no ve pareja, barre alrededor de el (0, +-20, +-40) y despues hace el barrido normal.
+             y no ve pareja, barre alrededor de el (0, +-20, +-40) anotando si hay otros conos a su
+             izquierda o derecha. Si aun asi no hay pareja, decide de que lado es el cono: el lado
+             vacio en el barrido (nada a la izquierda = es el cono IZQUIERDO); si ambos lados quedan
+             iguales, el lado de la camara donde aparecio al elegirlo (a la izquierda del cuadro = cono
+             izquierdo). Supone la pareja a --separacion del otro lado, RETROCEDE --d-retro, gira
+             hacia el medio y ATRAVIESA esa puerta supuesta (si en el camino ve la real, la corrige).
              Con la puerta a menos de --d-compromiso ya no la suelta aunque la camara deje de verla
              (los conos salen del cuadro al acercarse): pasa a ATRAVESAR con lo que guardo en odom.
   ATRAVESAR  por la normal de la puerta; si va corrido de lado antes de la linea de conos, primero
@@ -49,6 +54,9 @@ ESTADOS
                     v
                   AVANZAR_B --> BARRIDO ... (sigue explorando)
   ACERCARSE / ATRAVESAR --obstaculo--> EVITAR --libre--> objetivo
+  cono sin pareja --> BARRIDO alrededor --> RETROCEDER --> ACERCARSE (puerta supuesta) --> ATRAVESAR
+  FRENADO: en cualquier estado, si hay algo (incluso un cono del objetivo) a menos de --d-lento en
+  la direccion de avance, la velocidad lineal baja a --v-lenta (el giro no cambia).
   EVITAR sin salida / muchos esquives / atascado --> ESCAPAR (lateral, reversa, giro) --> BUSCAR
 """
 import math
@@ -63,7 +71,7 @@ from odometria import a_global, a_local, envolver
 from registro import Registro
 
 QUIETOS = ("BUSCAR", "BARRIDO")
-ACTIVOS = QUIETOS + ("ACERCARSE", "ATRAVESAR", "AVANZAR", "AVANZAR_B", "EVITAR", "ESCAPAR")
+ACTIVOS = QUIETOS + ("ACERCARSE", "ATRAVESAR", "AVANZAR", "AVANZAR_B", "EVITAR", "ESCAPAR", "RETROCEDER")
 
 
 def presupuesto(vx, vy, wz):
@@ -94,6 +102,8 @@ class Explorador(CP.Cruzador):
         self._libres = {}                 # rumbo odom de cada vista del barrido -> pasillo libre al frente
         self._rumbo_explorar = None
         self._esc = None                  # datos de ESCAPAR
+        self._ref = None                  # cono sin pareja: {"c", "lado_cam", "izq", "der"}
+        self.frenando = False
         self._t_mov = (0.0, 0.0)          # (t, recorrido) para detectar atasco
 
     # ------------------------------------------------------------ vision
@@ -158,11 +168,14 @@ class Explorador(CP.Cruzador):
             len(self.cruzadas) + 1, motivo, math.hypot(x, y), math.degrees(math.atan2(y, x))))
 
     def _a_cono(self, c, pose, motivo):
-        self.puerta, self.cono = None, {"c": c, "t": time.monotonic()}
+        x, y = a_local(pose, c)
+        rumbo = math.atan2(y, x)                         # > 0: a la izquierda del cuadro
+        lado_cam = 0 if abs(rumbo) < math.radians(4) else (1 if rumbo > 0 else -1)
+        self.puerta, self.cono = None, {"c": c, "t": time.monotonic(), "lado_cam": lado_cam}
         self.esquives = 0
         self.exploraciones = 0
-        x, y = a_local(pose, c)
-        self.cambiar("ACERCARSE", "cono %s a %.2f m, %+.0f grados" % (motivo, math.hypot(x, y), math.degrees(math.atan2(y, x))))
+        self.cambiar("ACERCARSE", "cono %s a %.2f m, %+.0f grados (%s del cuadro)" % (
+            motivo, math.hypot(x, y), math.degrees(rumbo), {1: "izquierda", -1: "derecha", 0: "centro"}[lado_cam]))
 
     def _a_avanzar_b(self, motivo, pose):
         """Elige hacia donde explorar con lo que la falda vio en cada vista del barrido."""
@@ -253,6 +266,8 @@ class Explorador(CP.Cruzador):
             self.sub, self.t_sub, self.obs, self._conos_obs = "mirar", ahora, [], []
             self._foto("%s_%+.0f" % (self.estado.lower(), grados))
         if hubo and self.vision.resultado["t"] > self.t_sub:
+            if self.alrededor_cono and self._ref:
+                self._lados_ref(pose)
             self.obs.append(puertas[0] if puertas else None)
             c = self._cono_cercano(pose)
             if c is not None:
@@ -287,11 +302,65 @@ class Explorador(CP.Cruzador):
         if self.estado == "BUSCAR":
             return self._barrer_desde("BARRIDO", "nada al frente", self.yaw0, [30, -30, 60, -60, 90, -90],
                                       conservar_libres=True)
-        if self.alrededor_cono:
-            return self._barrer_desde("BARRIDO", "cono sin pareja", pose[2], [0, 30, -30, 60, -60, 90, -90])
+        if self.alrededor_cono and self._ref:
+            return self._puerta_supuesta(pose)
         self._a_avanzar_b("nada en el barrido: avanzo %.1f m" % self.a.d_explorar, pose)
 
     _barrido = _buscar
+
+    # ------------------------------------------------------------ cono sin pareja
+    def _lados_ref(self, pose):
+        """Cuenta conos (no pareja valida) a la izquierda / derecha del cono de referencia, vistos
+        desde donde se detuvo el robot."""
+        r = self._ref
+        dx, dy = r["c"][0] - r["desde"][0], r["c"][1] - r["desde"][1]
+        for k in self.vision.resultado["conos"]:
+            if "xr" not in k:
+                continue
+            c = a_global(pose, (k["xr"], k["yr"]))
+            dist = math.dist(c, r["c"])
+            if 0.25 < dist < 1.2:
+                cruz = dx * (c[1] - r["c"][1]) - dy * (c[0] - r["c"][0])
+                r["izq" if cruz > 0 else "der"] += 1
+
+    def _puerta_supuesta(self, pose):
+        """El cono es el izquierdo o el derecho de una puerta; arma la puerta con la pareja supuesta."""
+        r = self._ref
+        if r["izq"] == 0 and r["der"] > 0:
+            lado, razon = 1, "nada a su izquierda"
+        elif r["der"] == 0 and r["izq"] > 0:
+            lado, razon = -1, "nada a su derecha"
+        elif r["lado_cam"] != 0:
+            lado, razon = r["lado_cam"], "aparecio a la %s del cuadro" % ("izquierda" if r["lado_cam"] > 0 else "derecha")
+        else:
+            lado, razon = 1, "sin pistas (supuesto)"
+        dx, dy = r["c"][0] - r["desde"][0], r["c"][1] - r["desde"][1]
+        n = math.hypot(dx, dy) or 1.0
+        ux, uy = dx / n, dy / n                          # direccion de cruce: desde el robot hacia el cono
+        # cono izquierdo (lado=1): la pareja esta a su derecha = rotar u -90 grados
+        px, py = (uy, -ux) if lado > 0 else (-uy, ux)
+        sep = self.a.separacion
+        otro = (r["c"][0] + sep * px, r["c"][1] + sep * py)
+        centro = (r["c"][0] + sep / 2 * px, r["c"][1] + sep / 2 * py)
+        self.puerta = {"c": centro, "u": math.atan2(uy, ux), "conos": [r["c"], otro],
+                       "t": time.monotonic(), "virtual": True}
+        self.cono, self._cand, self.esquives = None, None, 0
+        self._ref = None
+        self._r0 = self.odom.recorrido
+        self._foto("cono_%s" % ("izquierdo" if lado > 0 else "derecho"))
+        self.cambiar("RETROCEDER", "cono sin pareja: es el %s (%s); paso por su %s" % (
+            "IZQUIERDO" if lado > 0 else "DERECHO", razon, "derecha" if lado > 0 else "izquierda"))
+
+    def _retroceder(self, ahora, pose, puertas, hubo):
+        atras = getattr(self.perc, "ir_trasero", False)
+        movido = self.odom.recorrido - self._r0
+        if atras or movido >= self.a.d_retro or ahora - self.t_estado > 2.5:
+            self.puerta["t"] = ahora
+            x, y = a_local(pose, self.puerta["c"])
+            return self.cambiar("ACERCARSE", "puerta supuesta a %.2f m, %+.0f grados" % (
+                math.hypot(x, y), math.degrees(math.atan2(y, x))))
+        self.cmd = (-self.a.v_lenta, 0.0, 0.0)
+        self.nota = "retrocediendo %.2f m" % movido
 
     # ------------------------------------------------------------ estados en movimiento
     def _acercarse(self, ahora, pose, puertas, hubo):
@@ -301,6 +370,8 @@ class Explorador(CP.Cruzador):
         q = self.puerta
         c_loc = a_local(pose, q["c"])
         d_c = math.hypot(*c_loc)
+        if q.get("virtual"):
+            q["t"] = ahora                               # supuesta: no se pierde (la vision la corrige si la ve)
         if ahora - q["t"] > self.a.perdido_s and d_c > self.a.d_compromiso:
             return self._a_buscar("(perdi la puerta a %.2f m)" % d_c, pose)
         if ahora - self.t_estado > self.a.alinear_s:
@@ -335,12 +406,14 @@ class Explorador(CP.Cruzador):
             c = self._cono_cercano(pose)
             if c is not None and math.dist(c, self.cono["c"]) < 0.4:
                 k = self.cono["c"]
-                self.cono = {"c": (k[0] + 0.5 * (c[0] - k[0]), k[1] + 0.5 * (c[1] - k[1])), "t": ahora}
+                self.cono.update(c=(k[0] + 0.5 * (c[0] - k[0]), k[1] + 0.5 * (c[1] - k[1])), t=ahora)
         k_loc = a_local(pose, self.cono["c"])
         d = math.hypot(*k_loc)
         rumbo = math.atan2(k_loc[1], k_loc[0])
         if d < self.a.d_cono or ahora - self.t_estado > self.a.alinear_s:
             self.descartados.append(self.cono["c"])
+            self._ref = {"c": self.cono["c"], "lado_cam": self.cono.get("lado_cam", 0), "izq": 0, "der": 0,
+                         "desde": (pose[0], pose[1])}
             return self._barrer_desde("BARRIDO", "junto al cono (%.2f m): busco su pareja" % d, pose[2] + rumbo,
                                       [0, 20, -20, 40, -40], alrededor=True)
         if ahora - self.cono["t"] > self.a.perdido_s and d > self.a.d_compromiso:
@@ -520,11 +593,30 @@ class Explorador(CP.Cruzador):
         if armado and self.estado in ACTIVOS:
             getattr(self, "_" + self.estado.lower())(ahora, pose, puertas, hubo)
             self._vigilar(ahora, pose)
+        self.cmd = self._frenar(pose, self.cmd)
         self.cmd = presupuesto(*self.cmd)
         self._wz_prev = self.cmd[2]
         if armado:
             self.loco.velocidad(*self.cmd)
         return self.cmd
+
+    def _frenar(self, pose, cmd):
+        """Algo a menos de --d-lento en la direccion de avance (cualquier cosa, tambien los conos del
+        objetivo): baja la velocidad lineal a --v-lenta. No toca el giro ni la reversa."""
+        vx, vy, wz = cmd
+        v = math.hypot(vx, vy)
+        self.frenando = False
+        if v <= self.a.v_lenta or vx < 0:
+            return cmd
+        rumbo = math.atan2(vy, vx)
+        libre = self.falda.pasillo(rumbo) if self.falda is not None else math.inf
+        if abs(rumbo) < math.radians(45) and getattr(self.loco, "ir_frente", False):
+            libre = 0.0
+        if libre >= self.a.d_lento:
+            return cmd
+        self.frenando = True
+        k = self.a.v_lenta / v
+        return vx * k, vy * k, wz
 
     def _vigilar(self, ahora, pose):
         """Atasco: se le pide avanzar y la odometria no se mueve (algo que los sensores no ven,
@@ -543,7 +635,8 @@ class Explorador(CP.Cruzador):
             self._a_escapar("atascado %.0f s sin avanzar en %s" % (self.a.atasco_s, self.estado), pose)
 
     def linea(self):
-        return super().linea() + "  | barridos %d  esquives %d" % (self.exploraciones, self.esquives)
+        return super().linea() + "  | barridos %d  esquives %d%s" % (
+            self.exploraciones, self.esquives, "  FRENANDO" if self.frenando else "")
 
 
 def opciones(p):
@@ -563,6 +656,10 @@ def opciones(p):
     g.add_argument("--giro-cada", type=int, default=3, help="cada tantos barridos seguidos sin nada da media vuelta")
     g.add_argument("--d-libre-explorar", type=float, default=1.0,
                    help="si al frente hay menos que esto libre, explora hacia la vista mas libre del barrido, m")
+    g.add_argument("--d-lento", type=float, default=0.30, help="algo a menos de esto al frente: baja a --v-lenta, m")
+    g.add_argument("--v-lenta", type=float, default=0.17,
+                   help="velocidad lineal cerca de objetos, m/s (no bajar de ~0.16: los motores no arrancan)")
+    g.add_argument("--d-retro", type=float, default=0.15, help="retroceso antes de pasar junto a un cono sin pareja, m")
     g.add_argument("--d-obst", type=float, default=0.30, help="obstaculo a menos de esto (desde el borde): EVITAR, m")
     g.add_argument("--v-evitar", type=float, default=0.20, help="velocidad al esquivar, m/s")
     g.add_argument("--max-lateral", type=float, default=0.8, help="maximo desplazamiento en un esquive, m")
@@ -624,7 +721,8 @@ def main():
             pm = odom.pose_odom()
             reg.nav({"estado": ex.estado, "x": "%.3f" % pm[0], "y": "%.3f" % pm[1], "th": "%.3f" % pm[2],
                      "vx": "%.3f" % ex.cmd[0], "vy": "%.3f" % ex.cmd[1], "wz": "%.3f" % ex.cmd[2],
-                     "cruzadas": len(ex.cruzadas), "barridos": ex.exploraciones, "esquives": ex.esquives})
+                     "cruzadas": len(ex.cruzadas), "barridos": ex.exploraciones, "esquives": ex.esquives,
+                     "frenando": int(ex.frenando)})
             if t0 - t_imp >= 1.0:
                 t_imp = t0
                 print("%-70s pose %.2f %.2f %4.0f  conos %d  fps %.0f" % (
