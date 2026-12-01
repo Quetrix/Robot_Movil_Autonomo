@@ -16,10 +16,25 @@ from pruebas.test_cruzar_puertas import DT, Mundo, Reloj
 
 
 class FaldaPostes:
-    """Obstaculos redondos (x, y, r) en el marco mundo, vistos como el pasillo de falda.py."""
+    """Obstaculos redondos (x, y, r) en el marco mundo, vistos como el pasillo de falda.py.
+    Con conos=True los conos de las puertas tambien son obstaculos y dan puntos (puntos()) como el
+    TF-Luna barriendo +-60 y los Sharp a +-45: el borde del cono (radio 3 cm a esa altura)."""
 
-    def __init__(self, m, postes):
-        self.m, self.postes = m, postes
+    def __init__(self, m, postes, conos=False):
+        self.m, self.postes = m, list(postes)
+        self.conos = [c for par in m.puertas for c in par] if conos else []
+        self.postes += [(x, y, 0.03) for x, y in self.conos]
+
+    def puntos(self, ahora=None):
+        out = []
+        for c in self.conos:
+            x, y = a_local(self.m.pose, c)
+            d, a = math.hypot(x, y), math.atan2(y, x)
+            if 0.05 < d < 0.8 and abs(a) < math.radians(75):
+                r = d - 0.03
+                out.append((r * math.cos(a), r * math.sin(a), "tf"))
+                out.append((r * math.cos(a) + 0.01, r * math.sin(a), "tf"))
+        return out
 
     def pasillo(self, rumbo, ancho=config.ROBOT_ANCHO_M + 0.06, ignorar=(), **kw):
         c, s = math.cos(rumbo), math.sin(rumbo)
@@ -53,11 +68,11 @@ class MundoConParedes(Mundo):
             self.camino.pop()
 
 
-def correr(puertas, segundos=120, postes=(), lista=(), ciego=0.0, ocultos=()):
+def correr(puertas, segundos=120, postes=(), lista=(), ciego=0.0, ocultos=(), conos_falda=False, mundo=None):
     reloj = Reloj()
     falso = SimpleNamespace(monotonic=reloj.monotonic)
     CP.time = EX.time = falso
-    m = MundoConParedes(puertas, sep=config.CONO_SEPARACION_M)
+    m = (mundo or MundoConParedes)(puertas, sep=config.CONO_SEPARACION_M)
     m.postes = list(postes)
     loco = SimpleNamespace(armado=False, velocidad=lambda *c: None, ir_frente=False)
     perc = SimpleNamespace(keepalive=lambda: None, ir_trasero=False)
@@ -66,7 +81,7 @@ def correr(puertas, segundos=120, postes=(), lista=(), ciego=0.0, ocultos=()):
     reg = SimpleNamespace(evento=lambda *a: None)
     args = EX.argumentos(list(lista))
     args.tol_sep = config.CONO_SEPARACION_TOL_M
-    ex = EX.Explorador(loco, perc, vision, odom, reg, args, FaldaPostes(m, postes))
+    ex = EX.Explorador(loco, perc, vision, odom, reg, args, FaldaPostes(m, postes, conos_falda))
     ex.verboso = False
     estados, n = [], 0
     while reloj.t < 100 + segundos:
@@ -89,6 +104,17 @@ def correr(puertas, segundos=120, postes=(), lista=(), ciego=0.0, ocultos=()):
         reloj.t += DT
         n += 1
     return ex, m, estados
+
+
+class Deriva(MundoConParedes):
+    """Se desliza de lado deriva*vx (m/s) sin que lo vea la odometria."""
+    deriva = 0.15
+
+    def mover(self, cmd):
+        super().mover(cmd)
+        th, d = self.pose[2], -self.deriva * self.v[0] * DT
+        self.pose[0] += -math.sin(th) * d
+        self.pose[1] += math.cos(th) * d
 
 
 class TestExplorarAula(unittest.TestCase):
@@ -178,6 +204,24 @@ class TestExplorarAula(unittest.TestCase):
         self.assertAlmostEqual(math.hypot(vx, vy), args.v_lenta)
         self.assertEqual(wz, 0.5)
         self.assertEqual(ex._frenar((0, 0, 0), (0.0, 0.34, 0.0)), (0.0, 0.34, 0.0))   # de lado: libre
+
+    def test_deriva_lateral_cruza_igual(self):
+        # el robot real se va de lado (no lo ve la odometria) y la camara no ve conos a < 0.8 m:
+        # la falda (TF + Sharp) corrige la puerta y, si no alcanza, reintenta; nunca la abandona
+        for deriva in (0.1, 0.2):
+            Deriva.deriva = deriva
+            for p in ([(1.6, 0.0, 0)], [(2.2, 0.5, 20)]):
+                ex, m, estados = correr(p, segundos=90, ciego=0.8, conos_falda=True, mundo=Deriva)
+                self.assertTrue(m.cruzo(m.puertas[0]), (deriva, p, estados))
+                self.assertGreater(m.min_dist_cono, 0.13, (deriva, p))
+
+    def test_algo_en_la_puerta_reintenta_sin_abandonarla(self):
+        # un poste en medio de la puerta: no la abandona, retrocede y reintenta, sin chocar
+        ex, m, estados = correr([(1.6, 0.0, 0)], segundos=40, postes=[(1.6, 0.0, 0.03)])
+        self.assertIn("REINTENTO", estados)
+        self.assertNotIn("ESCAPAR", estados)
+        self.assertIsNotNone(ex.puerta)
+        self.assertGreater(ex.reintentos, 1)
 
     def test_presupuesto_de_rueda(self):
         vx, vy, wz = EX.presupuesto(0.34, 0.0, 2.0)
