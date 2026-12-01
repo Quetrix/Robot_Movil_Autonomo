@@ -1,6 +1,7 @@
 """Metodo de color "naranja" (1 dic): canal R - max(G,B) + forma de triangulo, y su calibracion en el
 visor. python3 -m unittest pruebas.test_naranja   (desde Proyecto_Final)."""
 import itertools
+import math
 import json
 import sys
 import tempfile
@@ -104,6 +105,45 @@ class TestForma(unittest.TestCase):
         conos, _ = V.detectar_conos(img, cfg_naranja())
         self.assertEqual(len(conos), 1)
         self.assertTrue(conos[0]["cortado"])
+
+    def test_medio_cono_por_brillo_es_cono_y_su_eje_es_el_lado_vertical(self):
+        """El brillo se come una mitad: queda un triangulo rectangulo (eje a la izquierda o derecha)."""
+        izq = escena()
+        cv2.fillPoly(izq, [np.array([[200, 210], [201, 210], [201, 330], [236, 330]])], NARANJA)   # eje a la izquierda
+        der = escena()
+        cv2.fillPoly(der, [np.array([[486, 210], [487, 210], [487, 330], [452, 330]])], NARANJA)   # eje a la derecha
+        for img, eje in ((izq, "izq"), (der, "der")):
+            conos, _ = V.detectar_conos(img, cfg_naranja())
+            self.assertEqual(len(conos), 1, eje)
+            self.assertEqual(conos[0]["mitad"], eje)
+            V.ubicar_conos(conos, V.ModeloCamara(640, 480, 62.0), 0.25)
+            c = conos[0]
+            u = c["x"] if eje == "izq" else c["x"] + c["w"]
+            self.assertIn("dist", c)
+            self.assertAlmostEqual(math.atan2(c["yr"] - V.ModeloCamara(640, 480, 62.0).y0, c["xr"] - V.ModeloCamara(640, 480, 62.0).x0),
+                                   V.ModeloCamara(640, 480, 62.0).rumbo(u, c["y"] + c["h"] / 2), delta=0.02)
+
+    def test_franja_de_brillo_vertical_no_parte_un_cono_en_dos(self):
+        """Dos mitades espejo separadas por una franja de brillo son UN cono (con la franja angosta o ancha)."""
+        for franja in (0, 3, 8):
+            img = escena((320, 330, 120, 70, NARANJA))
+            cv2.rectangle(img, (320 - franja // 2, 200), (320 + franja - franja // 2, 331), PISO, -1)
+            conos, _ = V.detectar_conos(img, cfg_naranja())
+            self.assertEqual(len(conos), 1, "franja %d" % franja)
+            self.assertIsNone(conos[0]["mitad"])
+            self.assertGreaterEqual(conos[0]["w"], 60)
+
+    def test_cono_entero_no_se_marca_como_mitad(self):
+        conos, _ = V.detectar_conos(escena((320, 330, 120, 70, NARANJA)), cfg_naranja())
+        self.assertEqual(len(conos), 1)
+        self.assertIsNone(conos[0]["mitad"])
+
+    def test_rectangulo_y_triangulo_con_la_punta_abajo_no_son_medio_cono(self):
+        img = escena()
+        cv2.rectangle(img, (100, 200), (130, 330), NARANJA, -1)                # poste alto: lado vertical pero no se abre
+        cv2.fillPoly(img, [np.array([[400, 200], [440, 200], [400, 330]])], NARANJA)   # punta abajo
+        conos, _ = V.detectar_conos(img, cfg_naranja())
+        self.assertEqual(conos, [])
 
     def test_hsv_igual_que_antes(self):
         """Con metodo HSV la deteccion no cambia (sin prueba de triangulo ni filtros nuevos)."""

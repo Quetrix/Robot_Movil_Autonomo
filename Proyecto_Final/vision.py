@@ -261,6 +261,80 @@ def triangulo(envolvente):
     return area / area_t, tri
 
 
+def triangulo_rectangulo(propia):
+    """Medio cono: cuando el brillo (sol, lampara, reflejo) se come una mitad, queda un triangulo
+    rectangulo con un lado vertical (el eje del cono), la punta arriba y la base abajo.
+    Recibe la mascara recortada a la caja de la mancha. Devuelve (calidad 0-1, lado del eje) con el
+    eje "izq" o "der", o (0.0, None) si no lo es. El eje es la parte vertical: ahi estaba el centro."""
+    h, w = propia.shape[:2]
+    if h < 14 or w < 4 or not 1.6 <= h / w <= 8.0:
+        return 0.0, None
+    filas = np.arange(int(0.12 * h), int(0.95 * h))
+    mitad = propia > 0
+    vacias = ~mitad[filas].any(axis=1)
+    if vacias.any():
+        return 0.0, None
+    izq = np.array([np.argmax(mitad[r]) for r in filas], float)
+    der = np.array([w - 1 - np.argmax(mitad[r][::-1]) for r in filas], float)
+    relleno = np.count_nonzero(mitad) / float(h * w)
+    if not 0.33 <= relleno <= 0.72:                  # un triangulo rectangulo llena ~0.5 de su caja
+        return 0.0, None
+    mejor = (0.0, None)
+    for eje, vertical, inclinado in (("izq", izq, der), ("der", w - 1 - der, w - 1 - izq)):
+        # el lado del eje queda quieto y el otro se abre hacia abajo
+        if vertical.std() > 0.12 * w or vertical.mean() > 0.2 * w:
+            continue
+        b, a = np.polyfit(filas.astype(float), inclinado, 1)
+        res = inclinado - (a + b * filas)
+        tot = ((inclinado - inclinado.mean()) ** 2).sum()
+        r2 = 1.0 - (res ** 2).sum() / tot if tot > 0 else 0.0
+        abre = b * h                                   # cuanto se abre de punta a base, en pixeles
+        if r2 >= 0.8 and abre >= 0.6 * w and inclinado[: max(2, len(filas) // 5)].mean() <= 0.5 * w:
+            calidad = r2 * min(1.0, relleno / 0.5)
+            if calidad > mejor[0]:
+                mejor = (calidad, eje)
+    return mejor
+
+
+def _mitades_de_un_cono(mascara, x, y, w, h, corte):
+    """True si las dos partes que dejaria el corte son medios conos espejo: la de la izquierda con el
+    eje vertical pegado al corte y la de la derecha igual. Es un solo cono con una franja de brillo."""
+    ejes = []
+    for x0, x1 in ((x, corte), (corte + 1, x + w)):
+        parte = mascara[y:y + h, x0:x1]
+        ys, xs = np.nonzero(parte)
+        if len(xs) == 0:
+            return False
+        ejes.append(triangulo_rectangulo(np.ascontiguousarray(parte[ys.min():ys.max() + 1, xs.min():xs.max() + 1]))[1])
+    return ejes == ["der", "izq"]
+
+
+def _juntar_mitades(conos):
+    """Dos medios conos espejo (eje vertical de uno frente al del otro, casi pegados, misma base) son
+    un solo cono con una franja de brillo en medio: se devuelven como uno con la caja de los dos."""
+    usados, salida = set(), []
+    medios = [i for i, c in enumerate(conos) if c.get("mitad")]
+    for i in medios:
+        if i in usados or conos[i]["mitad"] != "der":
+            continue
+        for j in medios:
+            if j in usados or j == i or conos[j]["mitad"] != "izq":
+                continue
+            a, b = conos[i], conos[j]
+            hueco = b["x"] - (a["x"] + a["w"])
+            base_a, base_b = a["y"] + a["h"], b["y"] + b["h"]
+            if (-2 <= hueco <= max(6, 0.5 * min(a["w"], b["w"])) and abs(base_a - base_b) <= 0.1 * max(a["h"], b["h"])):
+                y0 = min(a["y"], b["y"])
+                junto = dict(a)
+                junto.update({"x": a["x"], "w": b["x"] + b["w"] - a["x"], "y": y0, "h": max(base_a, base_b) - y0,
+                              "mitad": None, "por_inclinacion": False, "lado": a["lado"] or b["lado"],
+                              "triangulo": round(min(a["triangulo"], b["triangulo"]), 2)})
+                salida.append(junto)
+                usados.update((i, j))
+                break
+    return [c for k, c in enumerate(conos) if k not in usados] + salida
+
+
 def _unir_franjas(contornos):
     """Agrupa manchas apiladas verticalmente: la franja blanca reflejante parte al cono en dos."""
     cajas = [cv2.boundingRect(c) for c in contornos]
@@ -382,6 +456,8 @@ def detectar_conos(bgr, cfg, manchas=None):
                     puntos = max(cs, key=cv2.contourArea) + (x, y)
                     x, y, w, h = cv2.boundingRect(cv2.convexHull(puntos))
         corte = _corte_dos_puntas(mascara, x, y, w, h) if h >= 16 and w >= 12 else None
+        if corte is not None and _mitades_de_un_cono(mascara, x, y, w, h, corte):
+            corte = None                                    # un brillo vertical parte UN cono, no son dos
         if corte is None:
             grupos.append(puntos)
             continue
@@ -416,25 +492,31 @@ def detectar_conos(bgr, cfg, manchas=None):
         # triangulo con la punta arriba. El canal naranja tambien deja pasar lo rojo de verdad (logos,
         # carros) y la forma clasica sola aceptaba pedazos de un logo (1 dic, foto frente a Red Bull).
         # Los cortados por un borde (muy cerca o al lado) siguen con las reglas de antes.
-        tri, vertices = 0.0, None
+        tri, vertices, mitad_eje = 0.0, None, None
         cortado = y <= 1 or y + h >= alto_img - 1
         if cfg.get("metodo") == "naranja" and not lado and not cortado:
             if 0.8 <= h / max(w, 1) <= 3.5:
                 tri, vertices = triangulo(envolvente)
             forma_ok = tri >= TRIANGULARIDAD_MIN
+            if not forma_ok:
+                # Medio cono: el brillo se comio una mitad y queda un triangulo rectangulo.
+                calidad, eje = triangulo_rectangulo(propia)
+                if eje is not None:
+                    forma_ok, mitad_eje, tri = True, eje, calidad
         elif cfg.get("metodo") == "naranja" and y <= 1 and y + h < 0.5 * alto_img:
             # Cortado arriba: el cono esta tan cerca que la punta sale del cuadro, y entonces su base
             # cae en la mitad de abajo. Una mancha pegada arriba y corta es un letrero o un logo.
             forma_ok = False
-        es_tri = tri >= TRIANGULARIDAD_MIN
+        es_tri = tri >= TRIANGULARIDAD_MIN and mitad_eje is None
         if not forma_ok:
             if manchas is not None:
                 manchas.append(mancha)
             continue
         conos.append({"x": x, "y": y, "w": w, "h": h, "cortado": cortado, "lado": lado,
                       "pendiente": round(b, 3), "ancho_punta": a,
-                      "por_inclinacion": not clasico and not es_tri,
-                      "triangulo": round(tri, 2), "vertices": vertices})
+                      "por_inclinacion": not clasico and not es_tri and mitad_eje is None,
+                      "triangulo": round(tri, 2), "vertices": vertices, "mitad": mitad_eje})
+    conos = _juntar_mitades(conos)
     conos.sort(key=lambda c: -c["h"])
     return conos, mascara
 
@@ -491,6 +573,8 @@ def ubicar_conos(conos, modelo, alto_cono):
     alto_img = modelo.alto
     for c in conos:
         u = c["x"] + c["w"] / 2
+        if c.get("mitad"):                                   # medio cono: el centro es el lado vertical
+            u = c["x"] if c["mitad"] == "izq" else c["x"] + c["w"]
         base_visible = c["y"] + c["h"] < alto_img - 1
         punta_visible = c["y"] > 1
         base = None
