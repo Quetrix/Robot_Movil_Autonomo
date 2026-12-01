@@ -27,15 +27,30 @@ def par(cx, cy, d=None):
 
 class TestCurva(unittest.TestCase):
     def test_giro_no_pasa_el_presupuesto_de_rueda(self):
-        nav, odom = navegador((7.0, 11.55, math.radians(-90)))       # mirando al sur, meta al oeste
+        nav, odom = navegador((7.0, 11.55, math.radians(130)))       # meta al oeste, 40 grados a la izquierda
         nav._i_obst = 99     # afuera: obstaculos inactivos
         nav.ir_a(odom.mundo_a_odom((3.5, 12.0)), math.pi, config.V_CRUCERO_AFUERA)
         vx, vy, wz = nav.cmd
         rueda = abs(vx) + abs(vy) + config.L_GEOM * abs(wz)
         tope = config.RPM_MAX * 2 * math.pi / 60 * config.RADIO_RUEDA
         self.assertLessEqual(rueda, tope)
-        self.assertGreater(math.hypot(vx, vy), 0.9 * config.V_CRUCERO_AFUERA)   # el avance no cae
+        self.assertGreater(math.hypot(vx, vy), 0.6 * config.V_CRUCERO_AFUERA)   # el avance no cae
         self.assertGreater(abs(wz), math.radians(25))                          # y aun gira
+
+    def test_afuera_no_manda_lateral(self):
+        # el 30 nov vy = 0.2 m/s con PWM de 214 no movio el robot: afuera nunca se pide lateral
+        nav, odom = navegador((5.0, 11.6, math.pi))
+        nav._i_obst = 99
+        for meta in ((3.5, 12.3), (4.9, 12.0), (4.95, 11.4)):       # lejos y a 0.2-0.4 m de lado
+            nav.ir_a(odom.mundo_a_odom(meta), math.pi, config.V_CRUCERO_AFUERA)
+            self.assertEqual(nav.cmd[1], 0.0)
+
+    def test_adentro_sigue_holonomico(self):
+        nav, odom = navegador((5.0, 11.6, math.pi))
+        nav._i_obst = 0
+        nav.falda = SimpleNamespace(pasillo=lambda *a, **k: 9.0)
+        nav.ir_a(odom.mundo_a_odom((4.9, 12.0)), math.pi, 0.2)
+        self.assertNotEqual(nav.cmd[1], 0.0)
 
     def test_afuera_va_mas_rapido(self):
         nav, _ = navegador((7.0, 11.55, 0.0))

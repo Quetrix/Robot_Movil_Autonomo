@@ -74,6 +74,11 @@ V_CRUCERO_AFUERA = 0.25       # RUTA/ALINEAR sin obstaculos (afuera): mas rapido
 # wz = W_MAX (0.31 m/s de giro) se pedian 0.51 m/s: el avance caia a ~0.13 m/s en toda la curva (30 nov).
 # ir_a limita wz a lo que sobra del presupuesto: la curva se cierra sin frenar el avance.
 PRESUPUESTO_RUEDA = 0.95
+# Afuera (sin obstaculos) el desplazamiento lateral puro no arranca: se maneja como diferencial (apuntar al
+# punto, avanzar de frente). Dentro del aula sigue holonomico. False = holonomico siempre.
+SIN_LATERAL_AFUERA = True
+DIF_RADIO_M = 0.25            # a menos de esto del punto no se corrige de lado: solo se avanza y se gira al rumbo final
+DIF_TOL_LATERAL_M = 0.18      # error lateral aceptado para dar por alineada la puerta (ancho libre 0.50, robot 0.20: sobran 0.15 por lado; la vision lo corrige al acercarse)
 V_APROX = 0.15               # (antes 0.08 = 26 RPM: no arranca; ver V_RUEDA_MIN)
 W_MAX = math.radians(120)     # (antes 60: el giro en el sitio no arrancaba)
 K_POS = 1.2                   # [1/s] ganancia de posicion

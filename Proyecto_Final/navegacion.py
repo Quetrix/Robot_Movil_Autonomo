@@ -51,6 +51,9 @@ class Navegador:
         self._meta = None
         self._perfil = None
         self._wz_prev = 0.0
+        self._ex = self._ey = 0.0
+        self._dif = False
+        self._atras = False
         self._t_rechazo = -9.0
         self._buscar_sub, self._buscar_t, self._err_prev = "girar", 0.0, None
         self._pistas = []                # conos (odom) y manchas (rumbo odom) vistos en BUSCAR
@@ -109,12 +112,34 @@ class Navegador:
         d = math.hypot(ex, ey)
         v = min(v_max, config.K_POS * d)
         vx, vy = (v * ex / d, v * ey / d) if d > 1e-3 else (0.0, 0.0)
+        self._ex, self._ey = ex, ey
+        self._dif = config.SIN_LATERAL_AFUERA and not self.obstaculos_activos
+        rumbo_wz = rumbo_odom
+        if self._dif and d > 1e-3:
+            # Afuera el desplazamiento lateral no arranca (30 nov, 2a corrida: vy = 0.2 m/s con PWM de 214 y las
+            # 4 ruedas a 0 RPM, 25 s sin moverse). Sin lateral: lejos se apunta al punto y se avanza de frente
+            # (girar en el sitio si hace falta); cerca solo se avanza y se gira al rumbo final.
+            if d > config.DIF_RADIO_M or abs(ey) > 2 * config.DIF_TOL_LATERAL_M:
+                ang = math.atan2(ey, ex)
+                # el punto quedo atras: ir en reversa apuntandole con la cola (con histeresis para no oscilar)
+                self._atras = abs(ang) > math.radians(120) or (self._atras and abs(ang) > math.radians(60))
+                atras = self._atras
+                if atras:
+                    ang = envolver(ang - math.pi)
+                rumbo_wz = pose[2] + ang
+                vx = (v * math.cos(ang) * (-1 if atras else 1)) if abs(ang) < math.radians(60) else 0.0
+                vy = 0.0
+            else:
+                vx, vy = (min(v, config.K_POS * abs(ex)) * (1 if ex > 0 else -1)
+                          if abs(envolver(rumbo_odom - pose[2])) < math.radians(25) else 0.0), 0.0
         sobra = config.PRESUPUESTO_RUEDA * config.RPM_MAX * 2 * math.pi / 60 * config.RADIO_RUEDA - abs(vx) - abs(vy)
-        wz = saturar(config.K_RUMBO * envolver(rumbo_odom - pose[2]), min(config.W_MAX, max(0.0, sobra) / config.L_GEOM))
+        wz = saturar(config.K_RUMBO * envolver(rumbo_wz - pose[2]), min(config.W_MAX, max(0.0, sobra) / config.L_GEOM))
         if d > 1e-3 and self.obstaculos_activos:
             self.libre = self.falda.pasillo(math.atan2(vy, vx), ancho=ancho, ignorar=ignorar)
             escala = max(0.0, min(1.0, (self.libre - 0.1) / 0.5))   # frena al acercarse
             vx, vy = vx * escala, vy * escala
+        if self._dif and abs(wz) > 0 and d <= config.DIF_RADIO_M and abs(envolver(rumbo_odom - pose[2])) < math.radians(5):
+            wz = 0.0                      # banda muerta: con el piso de giro un paso de 0.05 s ya pasa de largo
         self.cmd = (vx, vy, wz)
         return d
 
@@ -442,7 +467,8 @@ class Navegador:
         meta = (p["c"][0] - config.D_APROX_PUERTA * n[0], p["c"][1] - config.D_APROX_PUERTA * n[1])
         d = self.ir_a(meta, p["rumbo"], self.v_crucero(), ignorar=self.ignorar_conos())
         err = abs(envolver(p["rumbo"] - self.odom.pose_odom()[2]))
-        if d < config.TOL_POS * 2 and err < config.TOL_RUMBO:
+        llego = d < config.TOL_POS * 2 or (self._dif and abs(self._ex) < 0.10 and abs(self._ey) < config.DIF_TOL_LATERAL_M)
+        if llego and err < config.TOL_RUMBO:
             return self.cambiar("CRUZAR")
         if self.bloqueado():
             self._entrar_evitar()
@@ -453,7 +479,7 @@ class Navegador:
         meta = (p["c"][0] + config.D_SALIDA_PUERTA * n[0], p["c"][1] + config.D_SALIDA_PUERTA * n[1])
         # Mientras cruza no esquiva: los conos de la puerta se ignoran y el resto lo cuida el freno.
         d = self.ir_a(meta, p["rumbo"], config.V_CRUCE, ignorar=self.ignorar_conos(), ancho=config.ROBOT_ANCHO_M)
-        if d < 0.08:
+        if d < 0.08 or (self._dif and self._ex < 0.05):
             obj = self.objetivo()["puerta"]
             rel = a_local((p["c"][0], p["c"][1], p["rumbo"]), self.odom.pose_odom()[:2])
             dth = envolver(self.odom.pose_odom()[2] - p["rumbo"])
