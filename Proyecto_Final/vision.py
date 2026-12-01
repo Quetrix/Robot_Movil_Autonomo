@@ -1,10 +1,18 @@
 """Camara (Arducam IMX219 USB), conos naranjas y marcador ArUco.
 
-La deteccion de conos es la de Pruebas/Deteccion_Conos/conos.py (color HSV + forma, union de
-las dos manchas que deja la franja reflectiva), ahora con posicion en el marco robot:
+La deteccion de conos es la de Pruebas/Deteccion_Conos/conos.py (color + forma, union de las dos
+manchas que deja la franja reflectiva), ahora con posicion en el marco robot:
   - por el plano del piso (base del cono + altura e inclinacion de la camara), si la base se ve;
   - si no, por la altura aparente del cono (CONO_ALTO_M).
-El rango HSV se calibra con herramientas_conos/paso2_calibrar_color.py y queda en config_conos.json.
+El color se calibra con el visor (ver_camara.py) y queda en config_conos.json, un perfil por zona.
+
+Dos metodos de color por perfil ("metodo"):
+  "naranja" (1 dic): canal R - max(G, B), cuanto mas rojo que verde y azul es cada pixel. Es como
+            un filtro de color en fotografia blanco y negro, pero sin perder la imagen: con sol o en
+            sombra el cono queda blanco y casi todo lo demas negro. Se corta con "umbral_naranja"
+            y ademas de las formas de siempre se acepta un cono por ser un triangulo con la punta
+            arriba (conos sueltos de lejos, despues de cortar el reflejo del piso).
+  "hsv"     (antes): caja HSV. Los perfiles guardados sin "metodo" siguen con HSV.
 """
 import json
 import math
@@ -41,8 +49,15 @@ CONFIG_DEFECTO = {
 # rango HSV se guarda con nombre. config_conos.json:
 #   {..., "hsv_min", "hsv_max", "area_minima_frac",      <- perfil activo (compatibilidad)
 #    "perfil": "aula", "perfiles": {"exterior": {...}, "aula": {...}}}
-CLAVES_PERFIL = ("hsv_min", "hsv_max", "area_minima_frac", "controles")
+CLAVES_PERFIL = ("hsv_min", "hsv_max", "area_minima_frac", "controles", "metodo", "umbral_naranja")
 CONFIG_DEFECTO["controles"] = {}                  # controles V4L2 del perfil; vacio = no tocar (auto)
+METODOS = ("naranja", "hsv")
+UMBRAL_NARANJA_DEFECTO = 60
+UMBRAL_NARANJA_MIN = 40                           # mas bajo acepta piso y madera (R apenas mayor que G)
+CONFIG_DEFECTO["metodo"] = "hsv"                  # perfil sin "metodo" = guardado antes del 1 dic
+CONFIG_DEFECTO["umbral_naranja"] = UMBRAL_NARANJA_DEFECTO
+# Valor de las claves que un perfil viejo no trae (si no, se quedaria el del perfil anterior)
+_FALTANTE = {"controles": {}, "metodo": "hsv", "umbral_naranja": UMBRAL_NARANJA_DEFECTO}
 
 
 def cargar_config():
@@ -54,7 +69,7 @@ def cargar_config():
         cfg["perfiles"]["general"] = {k: cfg[k] for k in CLAVES_PERFIL}
     if cfg.get("perfil") not in cfg["perfiles"]:
         cfg["perfil"] = next(iter(cfg["perfiles"]))
-    cfg.update(cfg["perfiles"][cfg["perfil"]])
+    usar_perfil(cfg, cfg["perfil"])
     return cfg
 
 
@@ -66,8 +81,8 @@ def usar_perfil(cfg, nombre):
     for k in CLAVES_PERFIL:
         if k in p:
             cfg[k] = list(p[k]) if isinstance(p[k], list) else (dict(p[k]) if isinstance(p[k], dict) else p[k])
-        elif k == "controles":
-            cfg[k] = {}
+        elif k in _FALTANTE:
+            cfg[k] = dict(_FALTANTE[k]) if isinstance(_FALTANTE[k], dict) else _FALTANTE[k]
     cfg["perfil"] = nombre
     return True
 
@@ -184,7 +199,38 @@ def describir_camara(cap):
 
 
 # ---------------------------------------------------------------- conos en la imagen
+def canal_naranja(bgr):
+    """'Filtro' por software: R - max(G, B) por pixel (0 = nada naranja, 255 = rojo puro).
+    El naranja de los conos queda alto con sol y en sombra; paredes, piso, cielo y pasto quedan
+    cerca de 0 (G o B igualan a R). Lo rojo de verdad (un logo, un carro) tambien sale: lo descarta
+    la forma."""
+    f = cv2.GaussianBlur(bgr, (5, 5), 0)
+    b, g, r = cv2.split(f)
+    return cv2.subtract(r, cv2.max(g, b))          # satura en 0
+
+
+def umbral_de_muestras(valores):
+    """Umbral del canal naranja a partir de los valores del canal dentro de los conos calibrados:
+    40 % de la mediana (deja pasar la parte en sombra y el borde), nunca menos de UMBRAL_NARANJA_MIN."""
+    v = sorted(int(x) for x in valores)
+    if not v:
+        return UMBRAL_NARANJA_DEFECTO
+    return max(UMBRAL_NARANJA_MIN, int(0.4 * v[len(v) // 2]))
+
+
+def _limpiar(m, ancho):
+    lado = max(3, round(ancho / 256)) | 1
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (lado, lado))
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, k)
+    return cv2.morphologyEx(m, cv2.MORPH_CLOSE, k, iterations=2)
+
+
 def mascara_naranja(bgr, cfg):
+    """Pixeles que cuentan como cono segun el metodo del perfil (ver arriba)."""
+    if cfg.get("metodo") == "naranja":
+        u = int(cfg.get("umbral_naranja", UMBRAL_NARANJA_DEFECTO))
+        _, m = cv2.threshold(canal_naranja(bgr), u - 1, 255, cv2.THRESH_BINARY)
+        return _limpiar(m, bgr.shape[1])
     hsv = cv2.cvtColor(cv2.GaussianBlur(bgr, (5, 5), 0), cv2.COLOR_BGR2HSV)
     h0, s0, v0 = (int(v) for v in cfg["hsv_min"])
     h1, s1, v1 = (int(v) for v in cfg["hsv_max"])
@@ -192,10 +238,27 @@ def mascara_naranja(bgr, cfg):
         m = cv2.inRange(hsv, (h0, s0, v0), (h1, s1, v1))
     else:  # el rango cruza el rojo (ej. H de 170 a 15)
         m = cv2.inRange(hsv, (h0, s0, v0), (179, s1, v1)) | cv2.inRange(hsv, (0, s0, v0), (h1, s1, v1))
-    lado = max(3, round(bgr.shape[1] / 256)) | 1
-    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (lado, lado))
-    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, k)
-    return cv2.morphologyEx(m, cv2.MORPH_CLOSE, k, iterations=2)
+    return _limpiar(m, bgr.shape[1])
+
+
+TRIANGULARIDAD_MIN = 0.62    # area de la mancha / area del menor triangulo que la encierra (conos: 0.86-0.96)
+
+
+def triangulo(envolvente):
+    """(triangularidad, vertices 3x2) del menor triangulo que encierra la envolvente, si tiene la
+    punta arriba y centrada y la base abajo (un cono parado); (0, None) si no."""
+    area = cv2.contourArea(envolvente)
+    if area < 30:
+        return 0.0, None
+    area_t, tri = cv2.minEnclosingTriangle(envolvente.astype(np.float32))
+    if tri is None or area_t <= 0:
+        return 0.0, None
+    tri = tri.reshape(3, 2)
+    x, y, w, h = cv2.boundingRect(envolvente)
+    punta, b1, b2 = tri[np.argsort(tri[:, 1])]
+    if not (punta[1] < y + 0.35 * h and abs(punta[0] - (x + w / 2)) < 0.35 * w and min(b1[1], b2[1]) > y + 0.6 * h):
+        return 0.0, None
+    return area / area_t, tri
 
 
 def _unir_franjas(contornos):
@@ -348,13 +411,30 @@ def detectar_conos(bgr, cfg, manchas=None):
                    and relleno >= 0.45)
         # Forma clasica (cono entero) O lados con la inclinacion de un cono (sirve con conos
         # parciales: cortados por el borde de la imagen, tapados o con un brillo que se come un pedazo).
-        if not (clasico or (por_inclinacion and relleno >= 0.45)):
+        forma_ok = clasico or (por_inclinacion and relleno >= 0.45)
+        # Metodo naranja: un cono que se ve ENTERO (sin tocar ningun borde) tiene que ser un casi
+        # triangulo con la punta arriba. El canal naranja tambien deja pasar lo rojo de verdad (logos,
+        # carros) y la forma clasica sola aceptaba pedazos de un logo (1 dic, foto frente a Red Bull).
+        # Los cortados por un borde (muy cerca o al lado) siguen con las reglas de antes.
+        tri, vertices = 0.0, None
+        cortado = y <= 1 or y + h >= alto_img - 1
+        if cfg.get("metodo") == "naranja" and not lado and not cortado:
+            if 0.8 <= h / max(w, 1) <= 3.5:
+                tri, vertices = triangulo(envolvente)
+            forma_ok = tri >= TRIANGULARIDAD_MIN
+        elif cfg.get("metodo") == "naranja" and y <= 1 and y + h < 0.5 * alto_img:
+            # Cortado arriba: el cono esta tan cerca que la punta sale del cuadro, y entonces su base
+            # cae en la mitad de abajo. Una mancha pegada arriba y corta es un letrero o un logo.
+            forma_ok = False
+        es_tri = tri >= TRIANGULARIDAD_MIN
+        if not forma_ok:
             if manchas is not None:
                 manchas.append(mancha)
             continue
-        conos.append({"x": x, "y": y, "w": w, "h": h, "cortado": y <= 1 or y + h >= alto_img - 1, "lado": lado,
+        conos.append({"x": x, "y": y, "w": w, "h": h, "cortado": cortado, "lado": lado,
                       "pendiente": round(b, 3), "ancho_punta": a,
-                      "por_inclinacion": not clasico})
+                      "por_inclinacion": not clasico and not es_tri,
+                      "triangulo": round(tri, 2), "vertices": vertices})
     conos.sort(key=lambda c: -c["h"])
     return conos, mascara
 

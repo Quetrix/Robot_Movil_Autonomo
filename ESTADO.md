@@ -1,6 +1,6 @@
 # Estado del robot — documento de traspaso
 
-**Última actualización:** 30 nov 2026, 21:00 (Esteban). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
+**Última actualización:** 1 dic 2026, 13:00 (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
 
 Este archivo es el punto de partida para cualquiera del equipo que trabaje con el robot. Dice qué funciona, qué falta, cómo conectarse y qué cuidar. **Cada prueba o cambio se anota aquí** (ver [cómo mantenerlo](#cómo-mantener-este-documento)). El paso a paso de cada prueba está en [`Proyecto_Final/GUIA_PRUEBAS.md`](Proyecto_Final/GUIA_PRUEBAS.md); la arquitectura, el protocolo y el pinout, en [`Proyecto_Final/README.md`](Proyecto_Final/README.md).
 
@@ -42,6 +42,7 @@ Marcas: ✅ hecho y verificado · 🟡 hecho sin verificar · ⬜ pendiente · �
 - 🟡 Cámara a 12° hacia abajo, lente a 222 mm del piso (medido 25 nov).
 - ✅ Detección de conos en la Pi (30 nov, visor `ver_camara.py` a ~14 fps): conos y distancias correctos con los conos de práctica.
 - 🟡 HSV calibrado el 30 nov fuera del lugar de la prueba: H 142–25, S ≥ 95, V ≥ 248. Funciona con mucha luz, pero V ≥ 248 es frágil; recalibrar en F3-03 con el visor.
+- 🟡 Método de color **naranja** (1 dic, rama `1Diciembre`): canal R − máx(G,B) + forma de triángulo. En 4 fotos de celular del lugar real (pasillo y F3-03): 8/8 conos y 0 falsos, contra 6/8 y 4 falsos con la caja HSV. Falta calibrar los perfiles `afuera` y `adentro` con la cámara del robot en el sitio (visor: "1. Empezar de cero" ya usa este método) y verificar en el robot.
 - ⬜ 5.8 FOV real de la cámara e inclinación (`calibrar.py camara`).
 - ⬜ Detección del ArUco en la Pi.
 
@@ -223,6 +224,10 @@ Después de cada prueba o cambio:
 ## Bitácora de pruebas
 
 Lo más reciente arriba.
+
+### 1 dic 2026
+
+- **13:00, rama `1Diciembre`: método de color "naranja" en `vision.py` y en el visor (`ver_camara.py`).** Con fotos de celular del lugar real (pasillo exterior frente a la máquina de Red Bull, frente a la puerta del laboratorio y dentro de F3-03), el color no era el problema: la caja HSV cubría 94–99 % de cada cono. Los fallos eran forma y fondo: pedazos del logo de Red Bull, un afiche y letras rojas aceptados como conos (4 falsos), y reflejos del cono en el piso pulido y en el concreto brillante. Se probaron y descartaron: un mapa de color aprendido en Lab (cubre igual, pero deja pasar el doble de reflejos y más falsos), un filtro de horizonte (funciona, pero depende de la inclinación nunca medida de la cámara) y un filtro óptico de color (un filtro verde oscurece el cono; uno naranja tiñe el fondo). **Cambio:** cada perfil tiene `metodo` (`naranja` u `hsv`) y `umbral_naranja`. Con `naranja`, la máscara es el canal R − máx(G,B) ≥ umbral (el cono queda blanco con sol y en sombra; pared, piso, cielo y pasto, negros), y un cono que se ve entero tiene que ser un casi triángulo con la punta arriba (área / menor triángulo que lo encierra ≥ 0.62; los conos dieron 0.86–0.97), después de cortar el reflejo. Los conos cortados por un borde siguen con las reglas de antes, salvo que una mancha corta pegada al borde de arriba ya no cuenta (letreros). Resultado en las 4 fotos con el detector del robot: **8/8 conos y 0 falsos** (antes 6/8 y 4 falsos). **Visor:** selector de método, "1. Empezar de cero" pasa a `naranja`, cada recuadro calcula la mediana del canal en el cono y el umbral queda en el 40 % del cono más débil (mínimo 40), deslizador "Umbral naranja a mano", vista nueva "Canal naranja" (triángulo verde = cono, rojo = rechazado) y filas nuevas en la guía de ajuste. Los perfiles guardados antes siguen en HSV hasta recalibrarlos. 18 tests nuevos (`pruebas/test_naranja.py`), 112 en total. **Sin probar con la cámara del robot**: las fotos son de celular (otra altura, lente y procesamiento). Sigue recomendado un polarizador de clip contra los reflejos.
 
 ### 30 nov 2026 (Esteban)
 - **21:00, revert de `explorar_aula.py` a `a53b434` (19:57, la versión que en el aula "funciona muy bien").** Desde los cambios de cono izquierdo/derecho (`93c74cf`) el robot se desorientaba más en los recorridos; `2d35cc2` (REINTENTO, corrección con la falda) se apoyaba en ese cambio y tampoco se había probado en el robot. Se restauran `explorar_aula.py` y `test_explorar_aula.py` tal como estaban en `a53b434`; las entradas de 20:20 y 20:45 quedan abajo marcadas como revertidas por si se quiere retomar algo. Se vuelve a agregar solo el FRENADO (algo a < `--d-lento` 0.30 m al frente: baja a `--v-lenta` 0.17 m/s, sin contar los conos de la puerta que se cruza; columna `frenando` en `nav.csv`), que Esteban pidió y es independiente de la lógica de conos. Sin otros cambios en el repo. Sin probar en el robot.

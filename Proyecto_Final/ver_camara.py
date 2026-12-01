@@ -10,12 +10,18 @@ es lo que el robot cree ver: recuadro verde con distancia y rumbo de cada cono, 
 entre los dos conos de una puerta, y el cuadro del ArUco con su ID y distancia.
 
 Paginas:  /  (video + botones)   /video  (stream)   /mascara  (que pixeles cuenta como naranja)
-          /foto  (una foto limpia para guardar)
+          /canal  (el "filtro" naranja R - max(G,B) con los triangulos)   /foto  (foto limpia)
 
-CALIBRAR: un perfil por zona de luz (robot.py los elige segun la puerta: config.PERFIL_POR_PUERTA).
-    Elegir o crear el perfil -> "1. Empezar de cero" -> recuadro sobre el cuerpo de un cono -> "2. Auto"
-    (exposicion manual que deja mas naranja sin quemar + color del recuadro) -> recuadro sobre cada
-    cono que falte -> la linea de diagnostico en verde con PUERTA -> "3. Guardar".
+METODO DE COLOR (1 dic): "Naranja" usa el canal R - max(G,B) (cuanto mas rojo que verde y azul es cada
+    pixel: el cono queda blanco con sol y en sombra, el fondo negro) con un umbral, y un cono entero
+    tiene que tener forma de triangulo con la punta arriba. "HSV" es el metodo de antes. Cada perfil
+    guarda su metodo; los perfiles guardados antes del 1 dic siguen en HSV hasta recalibrarlos.
+
+CALIBRAR: un perfil por zona de luz (afuera / adentro; robot.py los elige segun la puerta:
+    config.PERFIL_POR_PUERTA). Elegir o crear el perfil -> "1. Empezar de cero" (pasa a metodo
+    Naranja) -> recuadro sobre el cuerpo de un cono -> "2. Auto" (exposicion manual que deja mas
+    naranja sin quemar + color del recuadro) -> recuadro sobre cada cono que falte (el umbral baja
+    hasta que entra el cono mas debil) -> la linea de diagnostico en verde con PUERTA -> "3. Guardar".
     Tambien se abre con robot.py corriendo (misma pagina, puerto 8080).
     Requiere v4l2-ctl en la Pi para la camara: sudo apt install v4l-utils.
 
@@ -40,6 +46,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import cv2
+import numpy as np
 
 import vision as V
 
@@ -57,6 +64,9 @@ img{max-width:100%;border:1px solid #444;cursor:crosshair;display:block}.f{margi
 <button class="r" onclick="eliminar()">Eliminar perfil</button>
 &nbsp; <input id="nuevo" size="12" placeholder="nombre nuevo"><button onclick="crear()">Crear perfil</button>
 <div class="g" id="robot"></div></div>
+<div class="caja">Metodo de color: <select id="metodo" onchange="llamar('/metodo?m='+this.value)">
+<option value="naranja">Naranja: R - max(G,B) + triangulos</option><option value="hsv">HSV (metodo anterior)</option></select>
+<span class="g" id="metodo_info"></span></div>
 <div class="caja"><button onclick="llamar('/cero')">1. Empezar de cero</button>
 <span class="g">&rarr; arrastra un recuadro sobre el cuerpo naranja de un cono &rarr;</span>
 <button class="p" onclick="auto()">2. Auto</button>
@@ -67,6 +77,9 @@ img{max-width:100%;border:1px solid #444;cursor:crosshair;display:block}.f{margi
 <details><summary><b>Guia de ajuste (que hacer segun lo que ves)</b></summary>
 <table class="guia">
 <tr><th>Lo que ves</th><th>Causa probable</th><th>Que hacer (en orden)</th></tr>
+<tr><td>Metodo Naranja: en "Canal naranja" el cono se ve gris oscuro, no blanco</td><td>Cono quemado (sol) o muy oscuro</td><td>Auto (ajusta la exposicion). Luego Empezar de cero + recuadro sobre cada cono.</td></tr>
+<tr><td>Metodo Naranja: el cono sale blanco en la Mascara pero sin recuadro verde</td><td>Forma: no es triangulo (pegado a otra mancha, reflejo, tapado)</td><td>Mira el triangulo en "Canal naranja": rojo = rechazado. Separar conos o mover el robot. Si lo que se pega es fondo, subir el umbral.</td></tr>
+<tr><td>Metodo Naranja: piso o madera blancos en la Mascara</td><td>Umbral muy bajo</td><td>Subir "Umbral naranja" a mano (60-90) o recalibrar con recuadros solo sobre los conos.</td></tr>
 <tr><td>Cono blanco o rosado palido en el video; en la Mascara no aparece o solo una franja</td><td>Sobreexpuesto (sol, piso brillante)</td><td>Auto. Si no basta: auto exposure = Manual y bajar exposure time hasta que el cono se vea naranja intenso. Luego Empezar de cero + recuadro.</td></tr>
 <tr><td>Imagen oscura; en la Mascara el cono sale con huecos o no sale</td><td>Poca luz</td><td>Subir exposure time (hasta ~300). Si aun falta, subir gain de a poco (mas ruido). Despues recalibrar el color.</td></tr>
 <tr><td>Un cono se detecta y el otro no</td><td>Distinta luz entre conos (sol/sombra) o el rango quedo angosto</td><td>Arrastrar un recuadro tambien sobre el cono que falta (amplia el rango). Si sigue, Auto con el recuadro sobre el cono que falta y luego recuadro sobre el otro.</td></tr>
@@ -79,12 +92,16 @@ img{max-width:100%;border:1px solid #444;cursor:crosshair;display:block}.f{margi
 <div class="g">Reglas: primero la camara (exposicion), despues el color. Calibrar donde va a pasar el robot y a la distancia real (1-3 m). Un perfil por zona: robot.py cambia solo segun la puerta. Guardar siempre al terminar (estado en verde).</div>
 </details></div>
 <div id="cuerpo"><div><div style="margin-bottom:4px"><button id="bv" onclick="modo('video')">Video</button><button id="bm" onclick="modo('mascara')">Mascara</button>
+<button id="bc" onclick="modo('canal')">Canal naranja</button>
 <a href="/foto" download="foto_robot.jpg" style="color:#9cf">Foto</a>
-<span class="g">Mascara: blanco = color del perfil; verde = lo que se acepta como cono.</span></div>
+<span class="g">Mascara: blanco = color del perfil; verde = lo que se acepta como cono. Canal: triangulo verde = cono, rojo = rechazado.</span></div>
 <div style="position:relative;display:inline-block"><img id="v" src="/video" draggable="false"><div id="sel" style="position:absolute;border:2px dashed #0ff;display:none;pointer-events:none"></div></div></div>
 <div id="lado" class="caja"><b>Camara</b><div id="ctrls">...</div>
 <details><summary>Mas controles</summary><div id="ctrls2"></div></details>
 <button onclick="llamar('/auto');setTimeout(cargarCtrls,400)">Camara en automatico</button>
+<details><summary>Umbral naranja a mano</summary>
+<div class="f">Umbral <b id="vun"></b><input type="range" id="un" min="20" max="200"></div>
+<div class="g">Mas alto = solo lo muy naranja. Mas bajo = entra la parte en sombra, pero tambien piso y madera (no bajar de 40).</div></details>
 <details><summary>Color (HSV) a mano</summary>
 <div class="f">H min <b id="vh0"></b><input type="range" id="h0" min="0" max="179"></div>
 <div class="f">H max <b id="vh1"></b><input type="range" id="h1" min="0" max="179"></div>
@@ -100,7 +117,7 @@ img{max-width:100%;border:1px solid #444;cursor:crosshair;display:block}.f{margi
 <script>
 var PRINC=['auto_exposure','exposure_time_absolute','exposure_absolute','gain','brightness'];
 function $(i){return document.getElementById(i);}
-function modo(m){$('v').src='/'+m+'?'+Date.now();$('bv').className=m=='video'?'p':'';$('bm').className=m=='mascara'?'p':'';}
+function modo(m){$('v').src='/'+m+'?'+Date.now();$('bv').className=m=='video'?'p':'';$('bm').className=m=='mascara'?'p':'';$('bc').className=m=='canal'?'p':'';}
 function llamar(u){return fetch(u).then(function(r){return r.json();}).then(mostrar);}
 function usar(){llamar('/perfil?nombre='+encodeURIComponent($('perfil').value)).then(cargarCtrls);}
 function crear(){var n=$('nuevo').value.trim();if(!n)return;$('nuevo').value='';llamar('/nuevo?nombre='+encodeURIComponent(n));}
@@ -122,12 +139,19 @@ ids.forEach(function(i){var e=$(i);
   e.addEventListener('input',function(){arrastrando=true;etiquetas();clearTimeout(t0);t0=setTimeout(enviar,60);});
   e.addEventListener('change',function(){enviar();arrastrando=false;});});
 function etiquetas(){ids.forEach(function(i){$('v'+i).textContent=$(i).value;});}
+var tU=null,moviendoU=false;
+$('un').addEventListener('input',function(){moviendoU=true;$('vun').textContent=$('un').value;clearTimeout(tU);
+  tU=setTimeout(function(){fetch('/umbral?u='+$('un').value).then(function(r){return r.json();}).then(function(j){mostrar(j,true);});},60);});
+$('un').addEventListener('change',function(){moviendoU=false;});
 function enviar(){var q=ids.map(function(i){return i+'='+$(i).value;}).join('&');
   fetch('/hsv?'+q).then(function(r){return r.json();}).then(function(j){mostrar(j,true);});}
 var vistos='';
 function mostrar(j,noSliders){
   if(!arrastrando&&!noSliders){var a=j.hsv_min,b=j.hsv_max,v=[a[0],b[0],a[1],b[1],a[2],b[2]];
     ids.forEach(function(i,k){$(i).value=v[k];});etiquetas();}
+  if(!moviendoU){$('un').value=j.umbral_naranja;$('vun').textContent=j.umbral_naranja;}
+  if(document.activeElement!==$('metodo'))$('metodo').value=j.metodo;
+  $('metodo_info').textContent=j.metodo=='naranja'?('umbral '+j.umbral_naranja+(j.medianas?(' (de '+j.medianas+' conos)'):'')):'rango HSV';
   var lista=j.perfiles.join(',')+'|'+j.perfil;
   if(lista!=vistos){vistos=lista;var sp=$('perfil');sp.innerHTML='';j.perfiles.forEach(function(n){
     var o=document.createElement('option');o.value=o.textContent=n;if(n==j.perfil)o.selected=true;sp.appendChild(o);});}
@@ -228,14 +252,50 @@ def rango_incluye_rosado(hmin, hmax):
     return any(dentro(h) for h in (145, 155, 165))
 
 
+def _triangulos(img, conos, manchas=()):
+    """Triangulo de cada cono aceptado por forma (verde) y de cada mancha rechazada (rojo)."""
+    for c in conos:
+        if c.get("vertices") is not None:
+            cv2.polylines(img, [np.asarray(c["vertices"]).astype(np.int32)], True, (0, 220, 0), 2)
+    for m in manchas:
+        if m.get("vertices") is not None:
+            cv2.polylines(img, [np.asarray(m["vertices"]).astype(np.int32)], True, (0, 0, 220), 1)
+
+
+def componer_canal(cuadro, cfg, conos=()):
+    """El 'filtro' naranja R - max(G,B) en gris, lo que pasa el umbral en blanco puro y los triangulos."""
+    ch = V.canal_naranja(cuadro)
+    img = cv2.cvtColor(ch, cv2.COLOR_GRAY2BGR)
+    u = int(cfg.get("umbral_naranja", V.UMBRAL_NARANJA_DEFECTO))
+    manchas = []
+    if cfg.get("metodo") == "naranja":
+        aceptados, _ = V.detectar_conos(cuadro, cfg, manchas)
+        for m in manchas:                             # triangulo de lo rechazado, para ver por que
+            cs, _ = cv2.findContours(np.ascontiguousarray(V.mascara_naranja(cuadro, cfg)[m["y"]:m["y"] + m["h"], m["x"]:m["x"] + m["w"]]),
+                                     cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            if cs:
+                _, m["vertices"] = V.triangulo(cv2.convexHull(max(cs, key=cv2.contourArea) + (m["x"], m["y"])))
+        conos = aceptados
+    _triangulos(img, conos, manchas)
+    for c in conos:
+        cv2.rectangle(img, (c["x"], c["y"]), (c["x"] + c["w"], c["y"] + c["h"]), (0, 220, 0), 1)
+        if c.get("triangulo"):
+            cv2.putText(img, "%.2f" % c["triangulo"], (c["x"], max(44, c["y"] - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 220, 0), 1, cv2.LINE_AA)
+    cv2.rectangle(img, (0, 0), (img.shape[1], 30), (0, 0, 0), -1)
+    txt = "canal naranja R-max(G,B)  |  umbral %d%s" % (u, "" if cfg.get("metodo") == "naranja" else "  (el perfil usa HSV)")
+    cv2.putText(img, txt, (8, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 1, cv2.LINE_AA)
+    return img
+
+
 def componer_mascara(cuadro, cfg, conos=()):
     m = V.mascara_naranja(cuadro, cfg)
     img = cv2.cvtColor(m, cv2.COLOR_GRAY2BGR)
+    _triangulos(img, conos)
     for c in conos:                                   # lo que se acepta como cono
         cv2.rectangle(img, (c["x"], c["y"]), (c["x"] + c["w"], c["y"] + c["h"]), (0, 220, 0), 2)
     pct = 100.0 * cv2.countNonZero(m) / m.size
     cv2.rectangle(img, (0, 0), (img.shape[1], 30), (0, 0, 0), -1)
-    cv2.putText(img, "naranja: %.1f %% de la imagen" % pct, (8, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 1, cv2.LINE_AA)
+    cv2.putText(img, "%s: %.1f %% de la imagen" % ("naranja (umbral %d)" % cfg.get("umbral_naranja", 0) if cfg.get("metodo") == "naranja" else "HSV", pct), (8, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 1, cv2.LINE_AA)
     return img
 
 
@@ -282,6 +342,8 @@ class Servidor:
         self.manual = False                                 # ajustado con sliders
         self.pila = []                                      # cuantas muestras aporto cada seleccion
         self.ultima_caja = None                             # (xa, ya, xb, yb) del ultimo recuadro
+        self.medianas = []                                  # canal naranja de cada seleccion (None = sin dato), alineado con pila
+        self.original_n = (vision.cfg.get("metodo", "hsv"), vision.cfg.get("umbral_naranja", V.UMBRAL_NARANJA_DEFECTO))
         self._lock = threading.Lock()
 
     @property
@@ -311,21 +373,30 @@ class Servidor:
         r = self.v.resultado
         cfg = self.v.cfg
         avisos = []
-        if cfg["hsv_min"][1] < 60:
-            avisos.append("S min < 60 acepta blancos y grises (reflejos, paredes): baja la exposicion")
-        if rango_incluye_rosado(cfg["hsv_min"], cfg["hsv_max"]):
-            avisos.append("el rango incluye rosado/magenta (la base de los conos puede unirlos)")
-        if cfg["hsv_min"][2] >= 220:
-            avisos.append("V min >= 220: solo pasa lo mas brillante del cono; usa Auto para bajar la exposicion")
+        naranja = cfg.get("metodo") == "naranja"
+        if naranja:
+            if cfg.get("umbral_naranja", 0) < 45:
+                avisos.append("umbral naranja < 45: puede entrar piso o madera; mira la Mascara")
+        else:
+            if cfg["hsv_min"][1] < 60:
+                avisos.append("S min < 60 acepta blancos y grises (reflejos, paredes): baja la exposicion")
+            if rango_incluye_rosado(cfg["hsv_min"], cfg["hsv_max"]):
+                avisos.append("el rango incluye rosado/magenta (la base de los conos puede unirlos)")
+            if cfg["hsv_min"][2] >= 220:
+                avisos.append("V min >= 220: solo pasa lo mas brillante del cono; usa Auto para bajar la exposicion")
         guardado = self._guardado()
         sin_guardar = (guardado is None or guardado.get("hsv_min") != cfg["hsv_min"] or guardado.get("hsv_max") != cfg["hsv_max"]
-                       or guardado.get("controles", {}) != cfg.get("controles", {}))
+                       or guardado.get("controles", {}) != cfg.get("controles", {})
+                       or guardado.get("metodo", "hsv") != cfg.get("metodo", "hsv")
+                       or (naranja and guardado.get("umbral_naranja") != cfg.get("umbral_naranja")))
         usa = {}
         for p, nombre in V.config.PERFIL_POR_PUERTA.items():
             usa.setdefault(nombre, []).append(p)
         robot = "robot.py usa: " + "; ".join("%s en %s%s" % (n, ", ".join(ps), "" if n in cfg["perfiles"] else " (NO EXISTE)")
                                               for n, ps in usa.items())
         return {"hsv_min": cfg["hsv_min"], "hsv_max": cfg["hsv_max"], "clics": len(self.muestras), "selecciones": len(self.pila),
+                "metodo": cfg.get("metodo", "hsv"), "umbral_naranja": int(cfg.get("umbral_naranja", V.UMBRAL_NARANJA_DEFECTO)),
+                "medianas": len([m for m in self.medianas if m is not None]),
                 "conos": len(r["conos"]), "puerta": bool(r["puerta"]), "mensaje": self.mensaje,
                 "avisos": ("OJO: " + " | ".join(avisos)) if avisos else "",
                 "perfil": cfg["perfil"], "perfiles": sorted(set(cfg["perfiles"]) | {cfg["perfil"]}),
@@ -359,11 +430,38 @@ class Servidor:
         self.mensaje = "camara en automatico (guardar para dejarlo asi en el perfil)" if ok else msg
         return self.estado()
 
+    def _umbral(self):
+        """Umbral naranja que deja pasar el cono mas debil de los calibrados (40 % de su mediana)."""
+        vals = [m for m in self.medianas if m is not None]
+        return V.umbral_de_muestras([min(vals)]) if vals else None
+
+    def metodo(self, m):
+        if m not in V.METODOS:
+            self.mensaje = "metodo desconocido: " + m
+            return self.estado()
+        self.v.cfg["metodo"] = m
+        self.mensaje = ("metodo Naranja: R - max(G,B) + triangulos (guardar para dejarlo en el perfil)" if m == "naranja"
+                        else "metodo HSV (el anterior; guardar para dejarlo en el perfil)")
+        return self.estado()
+
+    def umbral(self, u):
+        self.v.cfg["umbral_naranja"] = max(1, min(255, int(u)))
+        self.v.cfg["metodo"] = "naranja"
+        self.mensaje = "umbral naranja %d (a mano)" % self.v.cfg["umbral_naranja"]
+        return self.estado()
+
+    def _mediana_canal(self, cuadro, xa, ya, xb, yb):
+        """Mediana del canal naranja de los pixeles claramente naranjas del recuadro, o None."""
+        ch = V.canal_naranja(cuadro)[ya:yb + 1, xa:xb + 1].reshape(-1)
+        ch = ch[ch >= 30]
+        return int(np.median(ch)) if len(ch) >= 20 else None
+
     def cero(self):
-        """Empieza un rango nuevo: el proximo recuadro o clic define el rango desde cero."""
+        """Empieza un rango nuevo con el metodo Naranja: el proximo recuadro o clic lo define desde cero."""
         with self._lock:
-            self.muestras, self.pila = [], []
+            self.muestras, self.pila, self.medianas = [], [], []
             self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = [0, 255, 255], [0, 255, 255]   # no detecta nada
+            self.v.cfg["metodo"], self.v.cfg["umbral_naranja"] = "naranja", 255
             self.manual = True
         self.mensaje = "rango vacio: arrastra un recuadro sobre el cuerpo naranja de cada cono"
         return self.estado()
@@ -397,7 +495,7 @@ class Servidor:
             self.mensaje = "nombre vacio"
         else:
             self.v.cfg["perfil"] = nombre
-            self.muestras, self.pila = [], []
+            self.muestras, self.pila, self.medianas = [], [], []
             self.mensaje = "perfil '%s' (sin guardar): calibra y pulsa Guardar" % nombre
         return self.estado()
 
@@ -406,8 +504,9 @@ class Servidor:
             ok = V.usar_perfil(self.v.cfg, nombre)
             if ok and self.v.cfg.get("controles"):
                 V.fijar_controles(self.v.indice, self.v.cfg["controles"])
-            self.muestras, self.pila, self.manual = [], [], False
+            self.muestras, self.pila, self.medianas, self.manual = [], [], [], False
             self.original = (list(self.v.cfg["hsv_min"]), list(self.v.cfg["hsv_max"]))
+            self.original_n = (self.v.cfg.get("metodo", "hsv"), self.v.cfg.get("umbral_naranja", V.UMBRAL_NARANJA_DEFECTO))
         self.mensaje = (texto or ("perfil " + nombre)) if ok else ("no existe el perfil " + nombre)
         return self.estado()
 
@@ -429,11 +528,15 @@ class Servidor:
         x, y = int(min(max(xn, 0), 0.999) * ancho), int(min(max(yn, 0), 0.999) * alto)
         parche = cv2.cvtColor(cuadro[max(0, y - 5):y + 6, max(0, x - 5):x + 6], cv2.COLOR_BGR2HSV).reshape(-1, 3)
         h, sat, val = (int(c) for c in sorted_mediana(parche))
+        n = int(np.median(V.canal_naranja(cuadro)[max(0, y - 5):y + 6, max(0, x - 5):x + 6]))
         with self._lock:
             self.muestras.append((h, sat, val))
             self.pila.append(1)
+            self.medianas.append(n if n >= 30 else None)
             self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = rango_hsv(self.muestras, 5, 12, 25)
-        self.mensaje = "clic en (%d,%d): H=%d S=%d V=%d" % (x, y, h, sat, val)
+            if self._umbral() is not None:
+                self.v.cfg["umbral_naranja"] = self._umbral()
+        self.mensaje = "clic en (%d,%d): H=%d S=%d V=%d  naranja %d" % (x, y, h, sat, val, n)
         return self.estado()
 
     def autocalibrar(self):
@@ -486,7 +589,7 @@ class Servidor:
         self._esperar_cuadros(3)
         self.v.cfg["controles"] = dict(fijos, **{nombre_exp: mejor})
         with self._lock:
-            self.muestras, self.pila = [], []
+            self.muestras, self.pila, self.medianas = [], [], []
         xa, ya, xb, yb = self.ultima_caja
         alto, ancho = self.v.ultimo_cuadro.shape[:2]
         self.caja(xa / ancho, ya / alto, xb / ancho, yb / alto)
@@ -504,11 +607,29 @@ class Servidor:
         xa, xb = sorted((int(min(max(x0, 0), 1) * ancho), int(min(max(x1, 0), 1) * ancho)))
         ya, yb = sorted((int(min(max(y0, 0), 1) * alto), int(min(max(y1, 0), 1) * alto)))
         self.ultima_caja = (xa, ya, xb, yb)
+        med_n = self._mediana_canal(cuadro, xa, ya, xb, yb)
+        nuevas, txt = self._caja_hsv(cuadro, xa, ya, xb, yb)
+        if not nuevas and med_n is None:
+            self.mensaje = "recuadro sin color intenso: encierra el cono"
+            return self.estado()
+        with self._lock:
+            self.muestras.extend(nuevas)
+            self.pila.append(len(nuevas))
+            self.medianas.append(med_n)
+            if self.muestras:
+                self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = rango_hsv(self.muestras, 5, 12, 25)
+            if self._umbral() is not None:
+                self.v.cfg["umbral_naranja"] = self._umbral()
+        self.mensaje = "cono: naranja %s -> umbral %d  |  %s" % (med_n if med_n is not None else "-",
+                                                                  self.v.cfg["umbral_naranja"], txt)
+        return self.estado()
+
+    def _caja_hsv(self, cuadro, xa, ya, xb, yb):
+        """Muestras HSV del recuadro (tono 5-95 %, S 25 %, V 20 % de los pixeles intensos), o []."""
         px = cv2.cvtColor(cuadro[ya:yb + 1, xa:xb + 1], cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(int)
         px = px[(px[:, 1] >= 80) & (px[:, 2] >= 40)]                  # fuera blanco/gris/negro
         if len(px) < 20:
-            self.mensaje = "recuadro sin color intenso: encierra el cono"
-            return self.estado()
+            return [], "HSV: sin color intenso"
         t = (px[:, 0] + 90) % 180                                      # el rojo queda en el centro (90)
         med = int(sorted(t)[len(t) // 2])
         ok = abs(t - med) <= 15                                        # solo el tono dominante (el cono)
@@ -518,27 +639,29 @@ class Servidor:
         ok = (px[:, 1] >= 0.6 * ms) & (px[:, 2] >= 0.6 * mv)          # descarta mezclas con el fondo/piso oscuro
         px, t = px[ok], t[ok]
         if len(px) < 20:
-            self.mensaje = "recuadro sin color intenso: encierra el cono"
-            return self.estado()
+            return [], "HSV: sin color intenso"
         q = lambda a, p: int(sorted(a)[min(len(a) - 1, int(len(a) * p))])
         h_lo, h_hi = (q(t, 0.05) - 90) % 180, (q(t, 0.95) - 90) % 180
         s_lo, v_lo = q(px[:, 1], 0.25), q(px[:, 2], 0.20)
-        nuevas = [(h_lo, s_lo, v_lo), (h_hi, s_lo, v_lo)]
-        with self._lock:
-            self.muestras.extend(nuevas)
-            self.pila.append(len(nuevas))
-            self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = rango_hsv(self.muestras, 5, 12, 25)
-        self.mensaje = "cono: %d px, H %d-%d S>=%d V>=%d" % (len(px), h_lo, h_hi, s_lo, v_lo)
-        return self.estado()
+        return [(h_lo, s_lo, v_lo), (h_hi, s_lo, v_lo)], "HSV %d px, H %d-%d S>=%d V>=%d" % (len(px), h_lo, h_hi, s_lo, v_lo)
 
     def deshacer(self):
         with self._lock:
             if self.pila:
-                del self.muestras[len(self.muestras) - self.pila.pop():]
+                n = self.pila.pop()
+                if n:
+                    del self.muestras[len(self.muestras) - n:]
+            if self.medianas:
+                self.medianas.pop()
             if self.muestras:
                 self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = rango_hsv(self.muestras, 5, 12, 25)
             else:
                 self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = list(self.original[0]), list(self.original[1])
+            u = self._umbral()
+            if u is not None:
+                self.v.cfg["umbral_naranja"] = u
+            elif not self.pila:
+                self.v.cfg["metodo"], self.v.cfg["umbral_naranja"] = self.original_n
         self.mensaje = "deshecho"
         return self.estado()
 
@@ -555,8 +678,10 @@ class Servidor:
         with self._lock:
             self.muestras = []
             self.pila = []
+            self.medianas = []
             self.manual = False
             self.v.cfg["hsv_min"], self.v.cfg["hsv_max"] = list(self.original[0]), list(self.original[1])
+            self.v.cfg["metodo"], self.v.cfg["umbral_naranja"] = self.original_n
         self.mensaje = "volvio al rango del archivo"
         return self.estado()
 
@@ -565,6 +690,7 @@ class Servidor:
         nombre = "".join(ch for ch in nombre if ch.isalnum() or ch in "_-")[:30] or "general"
         V.guardar_config(self.v.cfg, nombre)
         self.original = (list(self.v.cfg["hsv_min"]), list(self.v.cfg["hsv_max"]))
+        self.original_n = (self.v.cfg.get("metodo", "hsv"), self.v.cfg.get("umbral_naranja", V.UMBRAL_NARANJA_DEFECTO))
         self.manual = False
         self.mensaje = "guardado en '%s'" % nombre
         return self.estado()
@@ -578,6 +704,8 @@ class Servidor:
             return jpeg(cuadro, 92)
         if modo == "mascara":
             return jpeg(componer_mascara(cuadro, self.v.cfg, self.v.resultado["conos"]))
+        if modo == "canal":
+            return jpeg(componer_canal(cuadro, self.v.cfg, self.v.resultado["conos"]))
         return jpeg(componer(cuadro, self.v.resultado, self.v.fps, self.extra))
 
     def manejador(self):
@@ -606,14 +734,18 @@ class Servidor:
                             self._enviar(503, "text/plain", b"la camara aun no entrega imagen")
                         else:
                             self._enviar(200, "image/jpeg", img)
-                    elif ruta in ("/video", "/mascara"):
+                    elif ruta in ("/video", "/mascara", "/canal"):
                         self._stream(ruta[1:])
                     elif ruta in ("/estado", "/clic", "/borrar", "/guardar", "/hsv", "/caja", "/deshacer",
                                   "/cero", "/perfil", "/ajustes", "/controles", "/control", "/auto", "/autocal", "/nuevo",
-                                  "/descartar", "/eliminar"):
+                                  "/descartar", "/eliminar", "/metodo", "/umbral"):
                         q = parse_qs(urlparse(self.path).query)
                         if ruta == "/descartar":
                             est = srv.descartar()
+                        elif ruta == "/metodo":
+                            est = srv.metodo(q.get("m", [""])[0])
+                        elif ruta == "/umbral":
+                            est = srv.umbral(float(q.get("u", ["60"])[0]))
                         elif ruta == "/eliminar":
                             est = srv.eliminar(q.get("nombre", [""])[0])
                         elif ruta == "/nuevo":
