@@ -1,0 +1,192 @@
+"""Parte Adentro de robot_total.py (adentro.py): giro inicial, croquis anclado en P3, objetivos P4 -> P5 ->
+ArUco y paro con el TF-Luna. Sin robot: python3 -m unittest pruebas.test_adentro (desde Proyecto_Final)."""
+import math
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import adentro as AD
+import mapa
+import odometria as O
+from odometria import envolver
+
+
+class Falso:
+    """loco, perc, odom, reg y vision a la vez (cinematica simple, reloj real)."""
+
+    def __init__(self, pose=(0.0, 0.0, 0.0)):
+        self.pose = list(pose)
+        self.armado = True
+        self.recorrido = 0.0
+        self.cmd = (0.0, 0.0, 0.0)
+        self.tf = None
+        self.enviados = []
+        self.eventos = []
+        self.buscar_aruco_siempre = False
+        self.resultado = {"t": 0.0, "conos": [], "aruco": None}
+
+    def velocidad(self, vx, vy, wz):
+        self.cmd = (vx, vy, wz)
+
+    def parar(self):
+        self.cmd = (0.0, 0.0, 0.0)
+
+    def enviar(self, *a):
+        self.enviados.append(a)
+
+    def keepalive(self):
+        pass
+
+    def evento(self, texto):
+        self.eventos.append(texto)
+
+    def tf_frontal(self):
+        return self.tf
+
+    def pose_odom(self):
+        return tuple(self.pose)
+
+    def mover(self, dt=0.05):
+        vx, vy, wz = self.cmd
+        x, y, th = self.pose
+        self.pose = [x + (vx * math.cos(th) - vy * math.sin(th)) * dt, y + (vx * math.sin(th) + vy * math.cos(th)) * dt,
+                     envolver(th + wz * dt)]
+        self.recorrido += math.hypot(vx, vy) * dt
+
+
+def nuevo(pose=(0.0, 0.0, -math.pi / 2), p3=None, **kw):
+    f = Falso(pose)
+    lista = ["--sin-registro"] + sum((["--" + k.replace("_", "-"), str(v)] for k, v in kw.items() if v is not True), []) \
+        + ["--" + k.replace("_", "-") for k, v in kw.items() if v is True]
+    a = AD.argumentos(lista)
+    ad = AD.Adentro(f, f, f, f, f, a, None, p3_odom=p3)
+    ad.verboso = False
+    return f, ad
+
+
+class TestAdentro(unittest.TestCase):
+    def setUp(self):
+        self._ruta = O.RUTA_CALIBRACION
+        O.RUTA_CALIBRACION = Path(tempfile.mkdtemp()) / "cal.json"
+
+    def tearDown(self):
+        O.RUTA_CALIBRACION = self._ruta
+
+    def test_giro_inicial_45_izquierda_y_luego_busca(self):
+        f, ad = nuevo()
+        th0 = f.pose[2]
+        for _ in range(200):
+            ad.paso()
+            if ad.estado == "BUSCAR":
+                break
+            f.mover()
+        self.assertEqual(ad.estado, "BUSCAR")
+        girado = math.degrees(envolver(f.pose[2] - th0))
+        self.assertGreater(girado, 30)              # para antes lo que sigue rodando (sobrepaso calibrado, 8 sin calibrar)
+        self.assertLess(girado, 46)
+
+    def test_croquis_anclado_en_p3_de_afuera(self):
+        p3 = mapa.PUERTAS[2]
+        f, ad = nuevo(pose=(0.0, -0.5, -math.pi / 2), p3=(0.0, 0.0))
+        ad.anclar_mapa(f.pose_odom())
+        p4 = mapa.PUERTAS[3]
+        # mapa -> odom: P3 en el origen y el rumbo del mapa igual al de la odometria
+        self.assertAlmostEqual(ad.esperado["P4"][0], p4.x - p3.x, places=6)
+        self.assertAlmostEqual(ad.esperado["P4"][1], p4.y - p3.y, places=6)
+
+    def test_croquis_rotado_con_el_rumbo_del_robot(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0))                       # mira al +x de odom en vez de -y del mapa
+        ad.anclar_mapa(f.pose_odom())
+        p3, p4 = mapa.PUERTAS[2], mapa.PUERTAS[3]
+        e = ad.esperado["P4"]
+        # en el mapa P4 esta "abajo" (y menor) de P3: con el robot mirando +x, eso es adelante (+x)
+        self.assertGreater(e[0], 2.0)
+        self.assertAlmostEqual(math.hypot(*e), math.dist(p3.punto(ad.a.entrada), (p4.x, p4.y)), places=6)
+
+    def test_rechaza_puerta_que_es_p5_cuando_busca_p4(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0))
+        ad.anclar_mapa(f.pose_odom())
+        self.assertTrue(ad._coherente(ad.esperado["P4"]))
+        self.assertTrue(ad._coherente((ad.esperado["P4"][0] + 1.5, ad.esperado["P4"][1])))    # croquis no a escala
+        self.assertFalse(ad._coherente(ad.esperado["P5"]))
+        self.assertFalse(ad._coherente(ad.esperado["P3"]))
+
+    def test_sin_mapa_acepta_todo(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True)
+        ad.anclar_mapa(f.pose_odom())
+        self.assertTrue(ad._coherente(ad.esperado["P5"]))
+
+    def test_objetivos_avanzan_al_cruzar_y_el_croquis_se_corre(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0))
+        ad.anclar_mapa(f.pose_odom())
+        p5 = ad.esperado["P5"]
+        real = (ad.esperado["P4"][0] + 0.4, ad.esperado["P4"][1] - 0.2)
+        ad.cruzadas.append(real)
+        ad._puerta_cruzada(f.pose_odom())
+        self.assertEqual(ad._objetivo(), "P5")
+        self.assertAlmostEqual(ad.esperado["P5"][0], p5[0] + 0.4, places=6)
+        self.assertAlmostEqual(ad.esperado["P5"][1], p5[1] - 0.2, places=6)
+        ad.cruzadas.append(ad.esperado["P5"])
+        ad._puerta_cruzada(f.pose_odom())
+        self.assertEqual(ad._objetivo(), "FIN")
+        self.assertTrue(f.buscar_aruco_siempre)
+        self.assertFalse(ad._coherente(ad.esperado["P5"]))          # ya no hay puertas
+
+    def test_aruco_ubica_p5(self):
+        f, ad = nuevo(pose=(0.0, 0.0, -math.pi / 2), p3=(0.0, 0.5))
+        ad.anclar_mapa(f.pose_odom())
+        ad.k = 1
+        fin = ad.esperado["FIN"]
+        ad.esperado["P5"] = (ad.esperado["P5"][0] + 2.0, ad.esperado["P5"][1])          # P5 esperada mal
+        # el robot (en el origen, mirando -y) ve el marcador donde dice el croquis
+        f.resultado = {"t": time.monotonic(), "conos": [], "aruco": {"id": 1, "x": -fin[1], "y": fin[0]}}
+        for _ in range(6):
+            ad._aruco(f.pose_odom())
+        p5, F = mapa.PUERTAS[4], (mapa.FIN[0], 0.0)
+        esperado = (fin[0] + p5.x - F[0], fin[1] + p5.y - F[1])
+        self.assertLess(math.dist(ad.esperado["P5"], esperado), 0.1)
+
+    def test_ir_aruco_para_con_el_tf_a_30_cm(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0))
+        ad.anclar_mapa(f.pose_odom())
+        ad.k = 2
+        ad._psi_giro = 0.0
+        ad._armado_antes = True
+        ad.marcador = {"c": (2.0, 0.0), "t": time.monotonic()}
+        ad._a_ir_aruco(f.pose_odom())
+        for _ in range(400):
+            ad.marcador["t"] = time.monotonic()
+            f.tf = max(0.0, 2.0 - 0.05 - f.pose[0])                # pared con el marcador en x = 2
+            ad.paso()
+            if ad.estado == "FIN":
+                break
+            f.mover()
+        self.assertEqual(ad.estado, "FIN")
+        self.assertIn(("F", 0), f.enviados)                         # TF-Luna fijo al frente al acercarse
+        self.assertLess(f.tf, 0.30)
+        self.assertGreater(f.tf, 0.15)
+        ad.paso()
+        self.assertEqual(f.cmd, (0.0, 0.0, 0.0))                    # en FIN queda quieto
+
+    def test_ir_aruco_sin_tf_para_por_camara(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0))
+        ad.anclar_mapa(f.pose_odom())
+        ad.k, ad._psi_giro, ad._armado_antes = 2, 0.0, True
+        ad.marcador = {"c": (1.5, 0.0), "t": time.monotonic()}
+        ad._a_ir_aruco(f.pose_odom())
+        for _ in range(400):
+            ad.marcador["t"] = time.monotonic()
+            ad.paso()
+            if ad.estado == "FIN":
+                break
+            f.mover()
+        self.assertEqual(ad.estado, "FIN")
+        self.assertLess(1.5 - f.pose[0], 0.40)
+
+
+if __name__ == "__main__":
+    unittest.main()

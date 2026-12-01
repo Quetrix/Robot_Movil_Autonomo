@@ -325,6 +325,14 @@ class Cruzador:
 def argumentos(lista=None, extra=None, descripcion=None):
     """extra(p): agrega opciones de otro programa que reusa estas (explorar_aula.py)."""
     p = argparse.ArgumentParser(description=descripcion or __doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    agregar_opciones(p)
+    if extra:
+        extra(p)
+    return p.parse_args(lista)
+
+
+def agregar_opciones(p):
+    """Opciones de pista, movimiento, decisiones y corrida (tambien las usa adentro.py)."""
     g = p.add_argument_group("pista")
     g.add_argument("--separacion", type=float, default=config.CONO_SEPARACION_M,
                    help="distancia entre centros de los conos de una puerta, m (%.2f)" % config.CONO_SEPARACION_M)
@@ -363,9 +371,6 @@ def argumentos(lista=None, extra=None, descripcion=None):
     g.add_argument("--sin-registro", action="store_true")
     g.add_argument("--sim", action="store_true")
     g.add_argument("--max-s", type=float, default=0, help="terminar despues de este tiempo (pruebas)")
-    if extra:
-        extra(p)
-    return p.parse_args(lista)
 
 
 def main():

@@ -1,0 +1,331 @@
+"""Parte 3 de robot_total.py: ADENTRO del laboratorio F3-03 (1 dic, tarde).
+
+Objetivo: cruzar P4, luego P5, y llegar al ArUco del Fin; para cuando el TF-Luna mide menos de
+--paro-aruco (0.30 m). Aqui si hay obstaculos (los pone el profesor): se esquivan.
+
+Es explorar_aula.py (diagrama "Busqueda y navegacion hacia un objetivo": BUSCAR, BARRIDO, ACERCARSE,
+ATRAVESAR, AVANZAR, AVANZAR_B, EVITAR, ESCAPAR) SIN CAMBIAR SU LOGICA, con estos agregados:
+
+  GIRO_INICIAL  al empezar (justo despues de P3) gira --giro-inicial grados a la IZQUIERDA (45) por
+                odometria, con el L y el sobrepaso calibrados, y recien ahi empieza a buscar.
+  OBJETIVOS     P4 -> P5 -> ArUco. Cuenta las puertas cruzadas desde P3.
+  MAPA          (odometria; --sin-mapa lo apaga) el croquis (mapa.py, ESTIMADO, no a escala) se ancla en
+                P3: la puerta que Afuera vio al final, o --entrada m detras del robot si no la vio. Da
+                donde DEBERIA estar la puerta buscada y se usa con suavidad:
+                  - BUSCAR mira primero hacia alli (si esta a mas de 15 grados del frente);
+                  - AVANZAR_B (barrido sin nada) avanza hacia alli si esa direccion esta libre;
+                  - una puerta o un cono mas lejos que --radio-mapa de lo esperado Y mas cerca de otra
+                    puerta del croquis (P3 que quedo atras, P5 cuando se busca P4...) no se toma.
+                Al cruzar P4 el croquis se corre a donde estaba P4 de verdad.
+  ARUCO         ayuda a ubicar P5: si se ve mientras se busca P5, P5 se espera a la distancia del
+                croquis delante del marcador (P5 esta en el pasillo que baja al Fin). Despues de P5:
+  IR_ARUCO      con el marcador a la vista va hacia el (esquiva obstaculos solo lejos: el marcador
+                esta en la pared); a menos de --d-fijar-tf fija el TF-Luna al frente; FIN cuando
+                el TF-Luna mide < --paro-aruco 3 lecturas seguidas (o, sin TF, la camara < 0.35 m).
+                Sin marcador: BUSCAR/BARRIDO/AVANZAR_B hacia el Fin del croquis.
+  FIN           quieto.
+"""
+import math
+import time
+
+import config
+import cruzar_puertas as CP
+import explorar_aula as EA
+import mapa
+import odometria as O
+from odometria import a_global, a_local, envolver
+
+ESTADOS_PROPIOS = ("GIRO_INICIAL", "IR_ARUCO", "FIN")
+OBJETIVOS = ("P4", "P5", "FIN")
+
+
+def _rot(v, a):
+    c, s = math.cos(a), math.sin(a)
+    return (c * v[0] - s * v[1], s * v[0] + c * v[1])
+
+
+class Adentro(EA.Explorador):
+    def __init__(self, loco, perc, vision, odom, reg, args, falda=None, p3_odom=None):
+        super().__init__(loco, perc, vision, odom, reg, args, falda)
+        self.k = 0                         # objetivo actual: 0 P4, 1 P5, 2 ArUco
+        self.p3_odom = p3_odom
+        self.esperado = {}                 # nombre -> (x, y) odom
+        self.dth = 0.0                     # rumbo odom - rumbo mapa
+        self.marcador = None               # {"c": (x, y) odom, "t"}
+        self._n0 = 0
+        self._tf_n = 0
+        self._tf_fijo = False
+        self._psi_giro = None
+        self.fin = None                    # motivo del FIN
+        self.descartes = 0
+        cal = O.cargar_calibracion(getattr(args, "piso_adentro", "aula")) or O.cargar_calibracion("afuera") or {}
+        self.sobrepaso_rad = math.radians(cal.get("sobrepaso_giro_grados", 8.0))
+
+    # ------------------------------------------------------------ croquis anclado en P3
+    def anclar_mapa(self, pose):
+        """Croquis -> odom. El robot mira por la normal de P3 (Afuera lo dejo asi)."""
+        p3 = mapa.PUERTAS[2]
+        self.dth = envolver(pose[2] - p3.rumbo)
+        if self.p3_odom is not None:
+            ancla_m, ancla_o, como = (p3.x, p3.y), tuple(self.p3_odom), "P3 vista por Afuera"
+        else:
+            ancla_m, ancla_o, como = p3.punto(self.a.entrada), tuple(pose[:2]), "%.2f m pasando P3 (ESTIMADO)" % self.a.entrada
+        def a_odom(xy):
+            d = _rot((xy[0] - ancla_m[0], xy[1] - ancla_m[1]), self.dth)
+            return (ancla_o[0] + d[0], ancla_o[1] + d[1])
+        self._a_odom = a_odom
+        self.esperado = {p.nombre: a_odom((p.x, p.y)) for p in mapa.PUERTAS[2:]}
+        self.esperado["FIN"] = a_odom((mapa.FIN[0], 0.0))        # el marcador, en la pared
+        self.cruzadas.append(self.esperado["P3"])                 # P3 ya se cruzo: sus conos no son objetivo
+        self._n0 = len(self.cruzadas)
+        self.reg.evento("ADENTRO croquis anclado en %s: P4 esperada a %.2f m, P5 a %.2f m, Fin a %.2f m" % (
+            como, math.dist(pose[:2], self.esperado["P4"]), math.dist(pose[:2], self.esperado["P5"]),
+            math.dist(pose[:2], self.esperado["FIN"])))
+
+    def _objetivo(self):
+        return OBJETIVOS[min(self.k, 2)]
+
+    def _esperado_obj(self):
+        if self.a.sin_mapa:
+            return None
+        if self.k >= 2 and self.marcador is not None:
+            return self.marcador["c"]
+        return self.esperado.get(self._objetivo())
+
+    def _coherente(self, c, que="puerta"):
+        """False si c (odom) esta lejos de lo esperado y mas cerca de otra puerta del croquis."""
+        if self.k >= 2:
+            return False                   # despues de P5 ya no hay puertas: solo el ArUco
+        if self.a.sin_mapa or not self.esperado:
+            return True
+        obj = self._objetivo()
+        d = math.dist(c, self.esperado[obj])
+        if d <= self.a.radio_mapa:
+            return True
+        for nombre in ("P3", "P4", "P5"):
+            if nombre != obj and math.dist(c, self.esperado[nombre]) < d:
+                self.descartes += 1
+                if self.descartes % 20 == 1:
+                    self.reg.evento("ADENTRO %s descartado: %.2f m de %s esperada, mas cerca de %s" % (que, d, obj, nombre))
+                return False
+        return True
+
+    # ------------------------------------------------------------ vision (filtros del croquis)
+    def _ver(self, pose):
+        puertas, hubo = super()._ver(pose)
+        return [p for p in puertas if self._coherente(p["c"])], hubo
+
+    def _cono_cercano(self, pose):
+        if self.k >= 2:
+            return None
+        mejor = None
+        for k in self.vision.resultado["conos"]:
+            if "xr" not in k or k["dist"] > self.a.alcance:
+                continue
+            c = a_global(pose, (k["xr"], k["yr"]))
+            if any(math.dist(c, q) < 0.6 for q in self.cruzadas) or any(math.dist(c, q) < 0.45 for q in self.descartados) \
+                    or self._ignorada(c) or not self._coherente(c, "cono"):
+                continue
+            if mejor is None or k["dist"] < mejor[1]:
+                mejor = (c, k["dist"])
+        return mejor[0] if mejor else None
+
+    def _aruco(self, pose):
+        """Marcador en odom (suavizado). Mientras se busca P5 corrige donde se espera P5."""
+        if self.vision is None:
+            return
+        m = self.vision.resultado.get("aruco")
+        if not m or (self.a.aruco_id >= 0 and m.get("id") != self.a.aruco_id):
+            return
+        c = a_global(pose, (m["x"], m["y"]))
+        ahora = time.monotonic()
+        if self.marcador is None:
+            self.reg.evento("ADENTRO ArUco id %s visto a %.2f m (objetivo %s)" % (m.get("id"), math.hypot(m["x"], m["y"]),
+                                                                                   self._objetivo()))
+            self._foto("aruco")
+            self.marcador = {"c": c, "t": ahora}
+        else:
+            q = self.marcador["c"]
+            self.marcador = {"c": (q[0] + 0.3 * (c[0] - q[0]), q[1] + 0.3 * (c[1] - q[1])), "t": ahora}
+        if self.k == 1 and self.esperado and not self.a.sin_mapa:
+            p5, fin = mapa.PUERTAS[4], (mapa.FIN[0], 0.0)
+            d = _rot((p5.x - fin[0], p5.y - fin[1]), self.dth)
+            nuevo = (self.marcador["c"][0] + d[0], self.marcador["c"][1] + d[1])
+            viejo = self.esperado["P5"]
+            if math.dist(nuevo, viejo) > 0.3:
+                self.reg.evento("ADENTRO P5 esperada movida %.2f m por el ArUco" % math.dist(nuevo, viejo))
+            self.esperado["P5"] = (viejo[0] + 0.5 * (nuevo[0] - viejo[0]), viejo[1] + 0.5 * (nuevo[1] - viejo[1]))
+
+    # ------------------------------------------------------------ transiciones con el croquis
+    def _a_buscar(self, motivo, pose):
+        """BUSCAR mira primero hacia donde deberia estar el objetivo (si esta a mas de 15 grados)."""
+        if self.k >= 2 and self.marcador is not None and time.monotonic() - self.marcador["t"] < 1.0:
+            return self._a_ir_aruco(pose, motivo)
+        super()._a_buscar(motivo, pose)
+        e = self._esperado_obj()
+        if e is not None and math.dist(e, pose[:2]) > 0.4:
+            rumbo = math.atan2(e[1] - pose[1], e[0] - pose[0])
+            rel = envolver(rumbo - pose[2])
+            if math.radians(15) < abs(rel) <= math.radians(150):
+                self.yaw0 = rumbo
+                self.nota = "mirando hacia %s del croquis (%+.0f grados)" % (self._objetivo(), math.degrees(rel))
+
+    def _a_avanzar_b(self, motivo, pose):
+        """Barrido sin nada: hacia el objetivo del croquis si esa direccion esta libre; si no, como siempre."""
+        e = self._esperado_obj()
+        media_vuelta = (self.exploraciones + 1) % self.a.giro_cada == 0
+        if e is not None and not media_vuelta and math.dist(e, pose[:2]) > 0.6:
+            rumbo = math.atan2(e[1] - pose[1], e[0] - pose[0])
+            vistas = [(abs(envolver(r - rumbo)), libre) for r, libre in self._libres.items()]
+            cerca = [libre for dif, libre in vistas if dif < math.radians(20)]
+            libre = min(cerca) if cerca else self._libre(pose, envolver(rumbo - pose[2]))
+            if libre >= self.a.d_libre_explorar:
+                self.exploraciones += 1
+                self._yaw_av, self._r0, self._t_av = rumbo, self.odom.recorrido, None
+                return self.cambiar("AVANZAR_B", "%s; hacia %s del croquis (%.1f m, %.2f m libres)" % (
+                    motivo, self._objetivo(), math.dist(e, pose[:2]), min(libre, 9.99)))
+        return super()._a_avanzar_b(motivo, pose)
+
+    def _puerta_cruzada(self, pose):
+        n = len(self.cruzadas) - self._n0
+        if n <= self.k:
+            return
+        c = self.cruzadas[-1]
+        nombre = OBJETIVOS[self.k]
+        if self.esperado and nombre in self.esperado:
+            off = (c[0] - self.esperado[nombre][0], c[1] - self.esperado[nombre][1])
+            self.reg.evento("ADENTRO %s cruzada a %.2f m de lo esperado: corro el croquis" % (nombre, math.hypot(*off)))
+            for k in list(self.esperado):
+                if k not in ("P3", nombre):
+                    self.esperado[k] = (self.esperado[k][0] + off[0], self.esperado[k][1] + off[1])
+        self.k = n
+        if self.verboso:
+            print("  %s CRUZADA -> objetivo %s" % (nombre, self._objetivo()), flush=True)
+        if self.k >= 2 and self.vision is not None:
+            self.vision.buscar_aruco_siempre = True
+
+    def _barrer_desde(self, estado, motivo, yaw0, vistas_deg, alrededor=False, conservar_libres=False):
+        """Despues de P5, si al frente no esta el ArUco, avanza hacia el Fin del croquis en vez de barrer
+        (el pasillo de P5 al Fin es recto; el barrido igual se hace si esa direccion esta tapada)."""
+        if estado == "BARRIDO" and motivo == "nada al frente" and self.k >= 2 and self._esperado_obj() is not None:
+            self._libres = {}
+            pose = self.odom.pose_odom()
+            e = self._esperado_obj()
+            rumbo = math.atan2(e[1] - pose[1], e[0] - pose[0])
+            if self._libre(pose, envolver(rumbo - pose[2])) >= self.a.d_libre_explorar and math.dist(e, pose[:2]) > 0.6:
+                self.exploraciones += 1
+                self._yaw_av, self._r0, self._t_av = rumbo, self.odom.recorrido, None
+                return self.cambiar("AVANZAR_B", "sin ArUco al frente: hacia el Fin del croquis (%.1f m)" % math.dist(e, pose[:2]))
+        return super()._barrer_desde(estado, motivo, yaw0, vistas_deg, alrededor, conservar_libres)
+
+    # ------------------------------------------------------------ estados propios
+    def _giro_inicial(self, ahora, pose):
+        if self._psi_giro is None:
+            self._psi_giro = envolver(pose[2] + math.radians(self.a.giro_inicial))
+        err = envolver(self._psi_giro - pose[2])
+        if abs(err) <= max(math.radians(3), self.sobrepaso_rad) or ahora - self.t_estado > 5.0:
+            self.reg.evento("ADENTRO giro inicial hecho (faltaban %+.1f grados al parar)" % math.degrees(err))
+            return self._a_buscar("(giro inicial %+.0f)" % self.a.giro_inicial, pose)
+        self.cmd = (0.0, 0.0, math.copysign(self.a.w_inicial, err))
+        self.nota = "giro inicial: faltan %+.0f grados" % math.degrees(err)
+
+    def _a_ir_aruco(self, pose, motivo=""):
+        self.puerta, self.cono = None, None
+        self._tf_n = 0
+        return self.cambiar("IR_ARUCO", motivo)
+
+    def _ir_aruco(self, ahora, pose, puertas, hubo):
+        m = self.marcador
+        if m is None or (ahora - m["t"] > self.a.perdido_s and math.dist(m["c"], pose[:2]) > 1.0):
+            return self._a_buscar("(perdi el ArUco)", pose)
+        lx, ly = a_local(pose, m["c"])
+        d, rel = math.hypot(lx, ly), math.atan2(ly, lx)
+        if d < self.a.d_fijar_tf and not self._tf_fijo:
+            self.perc.enviar("F", 0)                       # TF-Luna fijo al frente para medir la pared
+            self._tf_fijo = True
+            self.reg.evento("ADENTRO ArUco a %.2f m: TF-Luna fijo al frente" % d)
+        tf = self.perc.tf_frontal() if hasattr(self.perc, "tf_frontal") else None
+        self._tf_n = self._tf_n + 1 if (tf is not None and tf < self.a.paro_aruco) else 0
+        if self._tf_n >= 3:
+            return self._a_fin("TF-Luna %.2f m (ArUco a %.2f m por camara)" % (tf, d))
+        if tf is None and d < self.a.paro_aruco + 0.05 and ahora - m["t"] < 0.5:
+            return self._a_fin("sin TF-Luna: ArUco a %.2f m por camara" % d)
+        if abs(rel) > math.radians(30):                    # primero de frente al marcador
+            self.cmd = (0.0, 0.0, math.copysign(self.a.w_giro, rel))
+            self.nota = "girando al ArUco %+.0f grados" % math.degrees(rel)
+            return
+        v = max(self.a.v_lenta, min(self.a.vel, self.a.k_pos * (d - self.a.paro_aruco)))
+        if d > self.a.d_fijar_tf and self._bloqueado(pose, rel):   # cerca, la pared es el marcador: no esquivar
+            return
+        self.cmd = (v * math.cos(rel), v * math.sin(rel), CP.saturar(self.a.k_rumbo * rel, config.W_MAX))
+        self.nota = "ArUco a %.2f m, %+.0f grados, TF %s" % (d, math.degrees(rel), "%.2f" % tf if tf else "-")
+
+    def _a_fin(self, motivo):
+        self.fin = motivo
+        self.cmd = (0.0, 0.0, 0.0)
+        self._foto("fin")
+        return self.cambiar("FIN", motivo)
+
+    # ------------------------------------------------------------ un paso (20 Hz)
+    def paso(self):
+        ahora = time.monotonic()
+        armado = self.loco.armado
+        pose = self.odom.pose_odom()
+        if armado and not self._armado_antes and self.estado != "FIN":
+            self._avance = (ahora, self.odom.recorrido)
+            self.exploraciones = 0
+            if not self.esperado:
+                self.anclar_mapa(pose)
+            if self._psi_giro is None and self.a.giro_inicial:
+                self.cambiar("GIRO_INICIAL", "%+.0f grados (izquierda +)" % self.a.giro_inicial)
+            else:
+                self._a_buscar("(armado)", pose)
+        if not armado and self._armado_antes and self.estado != "FIN":
+            self.cambiar("ESPERA", "(paro)")
+        self._armado_antes = armado
+        self.perc.keepalive()
+        puertas, hubo = self._ver(pose)
+        if hubo:
+            self._aruco(pose)
+        self.cmd = (0.0, 0.0, 0.0)
+        if armado and self.estado not in ("ESPERA", "FIN"):
+            self._puerta_cruzada(pose)
+            if self.k >= 2 and self.estado in ("BUSCAR", "BARRIDO", "AVANZAR", "AVANZAR_B") and self.marcador is not None \
+                    and ahora - self.marcador["t"] < 0.5:
+                self._a_ir_aruco(pose, "ArUco a la vista")
+            if self.estado in ESTADOS_PROPIOS or self.estado in EA.ACTIVOS:
+                getattr(self, "_" + self.estado.lower())(ahora, pose, puertas, hubo) if self.estado != "GIRO_INICIAL" \
+                    else self._giro_inicial(ahora, pose)
+                if self.estado != "FIN":
+                    self._vigilar(ahora, pose)
+        self.cmd = self._frenar(pose, self.cmd)
+        self.cmd = EA.presupuesto(*self.cmd)
+        self._wz_prev = self.cmd[2]
+        if armado:
+            self.loco.velocidad(*self.cmd)
+        return self.cmd
+
+    def _fin(self, ahora, pose, puertas, hubo):
+        self.cmd = (0.0, 0.0, 0.0)
+
+    def linea(self):
+        return "%s  | objetivo %s" % (super().linea(), self._objetivo())
+
+
+def opciones(p):
+    EA.opciones(p)
+    p.set_defaults(perfil="adentro")
+    g = p.add_argument_group("adentro")
+    g.add_argument("--giro-inicial", type=float, default=45.0, help="giro al empezar, grados (+ = izquierda): 45")
+    g.add_argument("--w-inicial", type=float, default=2.0, help="velocidad del giro inicial, rad/s (la de la calibracion)")
+    g.add_argument("--piso-adentro", default="aula", help="calibracion de odometria del aula (si no hay, la de afuera)")
+    g.add_argument("--entrada", type=float, default=0.7, help="sin P3 vista por Afuera: el robot empieza esto pasando P3, m (ESTIMADO)")
+    g.add_argument("--radio-mapa", type=float, default=2.0, help="puerta o cono a mas de esto de lo esperado y mas cerca de otra: no, m")
+    g.add_argument("--sin-mapa", action="store_true", help="sin croquis: explorar_aula.py puro (cuenta puertas y busca el ArUco)")
+    g.add_argument("--paro-aruco", type=float, default=0.30, help="TF-Luna a menos de esto frente al ArUco: FIN, m")
+    g.add_argument("--d-fijar-tf", type=float, default=1.2, help="ArUco a menos de esto: TF-Luna fijo al frente y sin esquivar, m")
+    g.add_argument("--aruco-id", type=int, default=-1, help="solo este ID (-1 = cualquiera; el de la prueba es 1)")
+
+
+def argumentos(lista=None):
+    return CP.argumentos(lista, extra=opciones, descripcion=__doc__)
