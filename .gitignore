@@ -16,3 +16,7 @@ Proyecto_Final/mapa.png
 Proyecto_Final/herramientas_conos/fotos/
 Proyecto_Final/recorridos/
 Proyecto_Final/ultimas_*.zip
+
+# Calibracion de odometria por piso (la genera robot_total.py calibrar en la Pi)
+Proyecto_Final/calibracion_odometria.json
+Proyecto_Final/calibracion_odometria.json.bak

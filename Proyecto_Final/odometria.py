@@ -3,11 +3,21 @@
 Marco odom: donde arranco el robot. Marco mundo: el del croquis (mapa.py). La correccion
 mundo<-odom se ajusta al cruzar cada puerta (el enunciado lo sugiere: "reiniciar la creencia
 de posicion en base a las dimensiones del croquis").
+
+Calibracion por piso (1 dic): robot_total.py calibrar mide en el piso real un avance recto y los
+giros de 90 grados a cada lado y guarda en calibracion_odometria.json, por piso, el radio de rueda
+efectivo y un L_GEOM para cada sentido de giro (el robot no gira igual a la izquierda que a la
+derecha). aplicar_calibracion(odom, "afuera") los pone en una Odometria. Sin calibracion se usan
+RADIO_RUEDA y L_GEOM de config.py.
 """
+import json
 import math
 import threading
+from pathlib import Path
 
 import config
+
+RUTA_CALIBRACION = Path(__file__).with_name("calibracion_odometria.json")
 
 
 def envolver(a):
@@ -37,9 +47,37 @@ def a_global(pose, punto):
     return (pose[0] + c * punto[0] - s * punto[1], pose[1] + s * punto[0] + c * punto[1])
 
 
+def cargar_calibraciones(ruta=None):
+    """{"activo": piso, "pisos": {piso: {...}}} de calibracion_odometria.json (vacio si no existe)."""
+    ruta = Path(ruta or RUTA_CALIBRACION)
+    if not ruta.exists():
+        return {"activo": None, "pisos": {}}
+    datos = json.loads(ruta.read_text(encoding="utf-8"))
+    datos.setdefault("pisos", {})
+    datos.setdefault("activo", None)
+    return datos
+
+
+def cargar_calibracion(piso, ruta=None):
+    """Parametros guardados de un piso (radio, l_izq, l_der, ...) o None."""
+    return cargar_calibraciones(ruta)["pisos"].get(piso)
+
+
+def aplicar_calibracion(odom, piso, ruta=None):
+    """Pone en la odometria el radio y los L del piso. False (y deja los de config.py) si no hay."""
+    c = cargar_calibracion(piso, ruta)
+    if not c:
+        return False
+    odom.radio = float(c["radio"])
+    odom.l_izq = float(c.get("l_izq", odom.l_geom))
+    odom.l_der = float(c.get("l_der", odom.l_geom))
+    return True
+
+
 class Odometria:
     def __init__(self, radio=config.RADIO_RUEDA, l_geom=config.L_GEOM, cpr=config.CPR):
         self.radio, self.l_geom, self.cpr = radio, l_geom, cpr
+        self.l_izq = self.l_der = l_geom     # L efectivo al girar a la izquierda (+) y a la derecha (-)
         self._lock = threading.Lock()
         self._previo = None
         self._t_previo = None
@@ -56,10 +94,11 @@ class Odometria:
             dphi = [2 * math.pi * (c - p) / n for c, p, n in zip(conteos, self._previo, self.cpr)]
             dt = t_esp - self._t_previo
             self._previo, self._t_previo = list(conteos), t_esp
-            r, l = self.radio, self.l_geom
+            r = self.radio
             dx = r / 4 * (dphi[0] + dphi[1] + dphi[2] + dphi[3])
             dy = r / 4 * (-dphi[0] + dphi[1] + dphi[2] - dphi[3])
-            dth = r / (4 * l) * (-dphi[0] + dphi[1] - dphi[2] + dphi[3])
+            giro = -dphi[0] + dphi[1] - dphi[2] + dphi[3]
+            dth = r / (4 * (self.l_izq if giro >= 0 else self.l_der)) * giro
             x, y, th = self.pose
             media = th + dth / 2                 # integracion con el rumbo medio del paso
             c, s = math.cos(media), math.sin(media)

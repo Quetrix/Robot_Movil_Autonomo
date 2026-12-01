@@ -27,6 +27,9 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 # Los subcomandos deben coincidir con los del codigo (lo verifica pruebas/test_ayuda.py).
 PROGRAMAS = [
     ("PRUEBA FINAL", [
+        ("robot_total.py", "La prueba en tres partes (calibracion, afuera, adentro). Por ahora: calibracion de odometria por piso",
+         [("calibrar", "en el piso real: avance 2 m (y 1 m), giro 90 derecha e izquierda, validacion; guarda por piso")],
+         "--piso afuera  --solo giros|validacion  --un-metro  --tol-grados G  --sim"),
         ("robot.py", "Programa de la prueba: espera el boton, recorre las puertas, esquiva y se estaciona en el ArUco",
          [], "--sim  --sin-camara  --sin-visor  --max-s S"),
         ("recorrido_manual.py", "Respaldo del exterior: manejar el robot desde la laptop, grabar PWM y sensores, y repetir la pasada",
