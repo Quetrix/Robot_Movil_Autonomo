@@ -32,7 +32,7 @@ PROGRAMAS = [
           ("afuera", "3.5 m, derecha, 6.3 m, izquierda, 2.0 m por odometria; cada 1 m mira la puerta o un cono y corrige"),
           ("adentro", "giro 60 izquierda, explorar_aula.py hacia P4 y P5 con el croquis, ArUco; para con el TF a 0.30 m"),
           ("total", "la prueba: afuera y adentro seguidos")],
-         "--piso afuera  --tramos 3.5,6.3,1.7  --barrido-ajuste 2  --vel V  --sin-obstaculos  --sin-mapa  --giro-inicial 60  --sim"),
+         "--piso afuera  --tramos 3.5,6.3,1.7  --barrido-ajuste 2  --vel V  --sin-obstaculos  --sin-mapa  --giro-inicial 60  --cono-lento  --sim"),
         ("robot.py", "Programa de la prueba: espera el boton, recorre las puertas, esquiva y se estaciona en el ArUco",
          [], "--sim  --sin-camara  --sin-visor  --max-s S"),
         ("recorrido_manual.py", "Respaldo del exterior: manejar el robot desde la laptop, grabar PWM y sensores, y repetir la pasada",

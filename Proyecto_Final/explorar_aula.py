@@ -261,6 +261,8 @@ class Explorador(CP.Cruzador):
             c = self._cono_cercano(pose)
             if c is not None:
                 self._conos_obs.append(c)
+                if getattr(self.a, "cono_rapido", False) and self._ir_al_cono(pose, grados):
+                    return                      # cono confirmado: frena el barrido y lo sigue sin esperar la vista
             ultima = self.obs[-1]
             if ultima is not None:
                 iguales = [p for p in self.obs if p is not None and math.dist(p["c"], ultima["c"]) < 0.3]
@@ -277,13 +279,8 @@ class Explorador(CP.Cruzador):
             self.estado, grados, sum(p is not None for p in self.obs), len(self.obs), len(self._conos_obs))
         if ahora - self.t_sub < mirar:
             return
-        if len(self._conos_obs) >= self.a.confirmar and not self.alrededor_cono:
-            ultimo = self._conos_obs[-1]
-            cerca = [c for c in self._conos_obs if math.dist(c, ultimo) < 0.3]
-            if len(cerca) >= self.a.confirmar:
-                n = len(cerca)
-                return self._a_cono((sum(c[0] for c in cerca) / n, sum(c[1] for c in cerca) / n), pose,
-                                    "(%s %+.0f)" % (self.estado, grados))
+        if self._ir_al_cono(pose, grados):
+            return
         self.i_vista += 1
         if self.i_vista < len(self.vistas):
             self.sub, self.t_sub, self._err_prev = "girar", ahora, None
@@ -296,6 +293,19 @@ class Explorador(CP.Cruzador):
         self._a_avanzar_b("nada en el barrido: avanzo %.1f m" % self.a.d_explorar, pose)
 
     _barrido = _buscar
+
+    def _ir_al_cono(self, pose, grados):
+        """Si en esta vista ya hay --confirmar observaciones del mismo cono, va hacia el (True)."""
+        if len(self._conos_obs) < self.a.confirmar or self.alrededor_cono:
+            return False
+        ultimo = self._conos_obs[-1]
+        cerca = [c for c in self._conos_obs if math.dist(c, ultimo) < 0.3]
+        if len(cerca) < self.a.confirmar:
+            return False
+        n = len(cerca)
+        self._a_cono((sum(c[0] for c in cerca) / n, sum(c[1] for c in cerca) / n), pose,
+                     "(%s %+.0f)" % (self.estado, grados))
+        return True
 
     # ------------------------------------------------------------ estados en movimiento
     def _acercarse(self, ahora, pose, puertas, hubo):

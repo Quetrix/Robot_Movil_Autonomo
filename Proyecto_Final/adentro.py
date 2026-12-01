@@ -341,7 +341,7 @@ class Adentro(EA.Explorador):
 
 def opciones(p):
     EA.opciones(p)
-    p.set_defaults(perfil="adentro")
+    p.set_defaults(perfil="adentro", cono_rapido=True)
     g = p.add_argument_group("adentro")
     g.add_argument("--giro-inicial", type=float, default=60.0, help="giro al empezar, grados (+ = izquierda): 60")
     g.add_argument("--w-inicial", type=float, default=2.0, help="velocidad del giro inicial, rad/s (la de la calibracion)")
@@ -351,6 +351,8 @@ def opciones(p):
     g.add_argument("--sin-mapa", action="store_true", help="sin croquis: explorar_aula.py puro (cuenta puertas y busca el ArUco)")
     g.add_argument("--paro-aruco", type=float, default=0.30, help="TF-Luna a menos de esto frente al ArUco: FIN, m")
     g.add_argument("--d-fijar-tf", type=float, default=1.2, help="ArUco a menos de esto: TF-Luna fijo al frente y sin esquivar, m")
+    g.add_argument("--cono-lento", dest="cono_rapido", action="store_false",
+                   help="espera a terminar de mirar cada vista antes de ir al cono (por defecto va al cono apenas lo confirma)")
     g.add_argument("--aruco-id", type=int, default=-1, help="solo este ID (-1 = cualquiera; el de la prueba es 1)")
 
 

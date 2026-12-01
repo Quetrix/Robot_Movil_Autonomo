@@ -1,6 +1,6 @@
 # Estado del robot — documento de traspaso
 
-**Última actualización:** 1 dic 2026, 23:00 (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
+**Última actualización:** 1 dic 2026, 23:30 (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
 
 Este archivo es el punto de partida para cualquiera del equipo que trabaje con el robot. Dice qué funciona, qué falta, cómo conectarse y qué cuidar. **Cada prueba o cambio se anota aquí** (ver [cómo mantenerlo](#cómo-mantener-este-documento)). El paso a paso de cada prueba está en [`Proyecto_Final/GUIA_PRUEBAS.md`](Proyecto_Final/GUIA_PRUEBAS.md); la arquitectura, el protocolo y el pinout, en [`Proyecto_Final/README.md`](Proyecto_Final/README.md).
 
@@ -229,6 +229,8 @@ Después de cada prueba o cambio:
 Lo más reciente arriba.
 
 ### 1 dic 2026
+
+- **23:30 — Adentro: el barrido se corta apenas se confirma un cono.** En `robot_total.py adentro/total`, si en cualquier vista del barrido (0, ±30, ±60...) se ven `--confirmar` (2) observaciones del mismo cono, y el cono tiene sentido para el croquis (`_coherente`, no cruzado ni descartado), el robot frena el barrido, va hacia el cono (ACERCARSE) y de ahi busca su pareja (la puerta). Antes esperaba a terminar el tiempo de mirada de la vista (`--mirar-s`, 0.6-0.9 s). `--cono-lento` devuelve el comportamiento de antes; `explorar_aula.py` solo no cambia. Pruebas nuevas en `test_adentro.py`.
 
 - **23:00 — Visor/detección: medio cono por brillo (`vision.py`, método `naranja`).** Cuando el sol o una lámpara se come una mitad del cono queda un triángulo rectangulo (lado vertical + punta arriba + base). Ahora se acepta como cono (`triangulo_rectangulo`, `"mitad": "izq"|"der"` según donde quedó el eje) y la distancia/rumbo usa el lado vertical como centro del cono (`ubicar_conos`). Si una franja vertical de brillo parte UN cono en dos mitades espejo (`_mitades_de_un_cono`, `_juntar_mitades`) se devuelven como un solo cono en vez de dos. Probado con la foto del visor (dos "?" celestes → 1 cono con umbral 50–100) y 3 pruebas nuevas en `test_naranja.py` (172 en total). Falta verlo en el robot con luz real.
 

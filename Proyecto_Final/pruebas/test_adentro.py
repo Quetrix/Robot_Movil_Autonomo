@@ -112,6 +112,30 @@ class TestAdentro(unittest.TestCase):
         ad._a_cono((1.0, 0.0), f.pose_odom(), "(prueba)")
         self.assertFalse(ad.inicial)
 
+    def _barrido_con_cono(self, **kw):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, mirar_s=5.0, **kw)
+        ad.cambiar("BARRIDO", "prueba")
+        ad._barrer_desde("BARRIDO", "prueba", 0.0, [30, -30])
+        for i in range(60):                                   # cono a 1.5 m, 30 grados a la izquierda del rumbo de la vista
+            f.resultado = {"t": time.monotonic(), "aruco": None,
+                           "conos": [{"xr": 1.5 * math.cos(math.radians(30)), "yr": 1.5 * math.sin(math.radians(30)),
+                                      "dist": 1.5, "rumbo": math.radians(30), "x": 0, "y": 0, "w": 10, "h": 20}]}
+            ad.paso()
+            f.mover()
+            time.sleep(0.02)
+            if ad.estado == "ACERCARSE":
+                break
+        return f, ad
+
+    def test_cono_en_el_barrido_frena_la_vista_y_lo_sigue_sin_esperar(self):
+        f, ad = self._barrido_con_cono()
+        self.assertEqual(ad.estado, "ACERCARSE")
+        self.assertIsNotNone(ad.cono)
+
+    def test_cono_lento_espera_a_terminar_la_vista(self):
+        f, ad = self._barrido_con_cono(cono_lento=True)
+        self.assertNotEqual(ad.estado, "ACERCARSE")
+
     def test_croquis_anclado_en_p3_de_afuera(self):
         p3 = mapa.PUERTAS[2]
         f, ad = nuevo(pose=(0.0, -0.5, -math.pi / 2), p3=(0.0, 0.0))
