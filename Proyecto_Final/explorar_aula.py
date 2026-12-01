@@ -28,6 +28,9 @@ de la puerta en odom, giro a vistas quieto).
              --max-evitar esquives (se ignora ese objetivo --olvido-s segundos), el avance de
              exploracion choca enseguida, o el robot no avanza (--atasco-s) aunque se le pida.
 
+FRENADO: en cualquier estado, si hay algo a menos de --d-lento en la direccion de avance, la
+velocidad lineal baja a --v-lenta (el giro no cambia). Los conos del objetivo no cuentan.
+
 LIDAR: el TF-Luna barre +-BARRIDO_AMPLITUD_DEG (config.py) a BARRIDO_VEL_DPS para la falda.
 --sin-barrido lo deja fijo al frente (plan B si el cable del servo falla).
 PERFIL: --perfil (aula_prueba por defecto); si no existe en config_conos.json no arranca.
@@ -94,6 +97,7 @@ class Explorador(CP.Cruzador):
         self._libres = {}                 # rumbo odom de cada vista del barrido -> pasillo libre al frente
         self._rumbo_explorar = None
         self._esc = None                  # datos de ESCAPAR
+        self.frenando = False
         self._t_mov = (0.0, 0.0)          # (t, recorrido) para detectar atasco
 
     # ------------------------------------------------------------ vision
@@ -520,11 +524,31 @@ class Explorador(CP.Cruzador):
         if armado and self.estado in ACTIVOS:
             getattr(self, "_" + self.estado.lower())(ahora, pose, puertas, hubo)
             self._vigilar(ahora, pose)
+        self.cmd = self._frenar(pose, self.cmd)
         self.cmd = presupuesto(*self.cmd)
         self._wz_prev = self.cmd[2]
         if armado:
             self.loco.velocidad(*self.cmd)
         return self.cmd
+
+    def _frenar(self, pose, cmd):
+        """Algo a menos de --d-lento en la direccion de avance (menos los conos del objetivo): baja
+        la velocidad lineal a --v-lenta. No toca el giro ni la reversa."""
+        vx, vy, wz = cmd
+        v = math.hypot(vx, vy)
+        self.frenando = False
+        if v <= self.a.v_lenta or vx < 0:
+            return cmd
+        rumbo = math.atan2(vy, vx)
+        ign = self._ignorar(pose) if self.estado in ("ACERCARSE", "ATRAVESAR", "AVANZAR") else ()
+        libre = self.falda.pasillo(rumbo, ignorar=ign) if self.falda is not None else math.inf
+        if abs(rumbo) < math.radians(45) and getattr(self.loco, "ir_frente", False):
+            libre = 0.0
+        if libre >= self.a.d_lento:
+            return cmd
+        self.frenando = True
+        k = self.a.v_lenta / v
+        return vx * k, vy * k, wz
 
     def _vigilar(self, ahora, pose):
         """Atasco: se le pide avanzar y la odometria no se mueve (algo que los sensores no ven,
@@ -543,7 +567,8 @@ class Explorador(CP.Cruzador):
             self._a_escapar("atascado %.0f s sin avanzar en %s" % (self.a.atasco_s, self.estado), pose)
 
     def linea(self):
-        return super().linea() + "  | barridos %d  esquives %d" % (self.exploraciones, self.esquives)
+        return super().linea() + "  | barridos %d  esquives %d%s" % (
+            self.exploraciones, self.esquives, "  FRENANDO" if self.frenando else "")
 
 
 def opciones(p):
@@ -563,6 +588,9 @@ def opciones(p):
     g.add_argument("--giro-cada", type=int, default=3, help="cada tantos barridos seguidos sin nada da media vuelta")
     g.add_argument("--d-libre-explorar", type=float, default=1.0,
                    help="si al frente hay menos que esto libre, explora hacia la vista mas libre del barrido, m")
+    g.add_argument("--d-lento", type=float, default=0.30, help="algo a menos de esto al frente: baja a --v-lenta, m")
+    g.add_argument("--v-lenta", type=float, default=0.17,
+                   help="velocidad lineal cerca de objetos, m/s (no bajar de ~0.16: los motores no arrancan)")
     g.add_argument("--d-obst", type=float, default=0.30, help="obstaculo a menos de esto (desde el borde): EVITAR, m")
     g.add_argument("--v-evitar", type=float, default=0.20, help="velocidad al esquivar, m/s")
     g.add_argument("--max-lateral", type=float, default=0.8, help="maximo desplazamiento en un esquive, m")
@@ -624,7 +652,8 @@ def main():
             pm = odom.pose_odom()
             reg.nav({"estado": ex.estado, "x": "%.3f" % pm[0], "y": "%.3f" % pm[1], "th": "%.3f" % pm[2],
                      "vx": "%.3f" % ex.cmd[0], "vy": "%.3f" % ex.cmd[1], "wz": "%.3f" % ex.cmd[2],
-                     "cruzadas": len(ex.cruzadas), "barridos": ex.exploraciones, "esquives": ex.esquives})
+                     "cruzadas": len(ex.cruzadas), "barridos": ex.exploraciones, "esquives": ex.esquives,
+                     "frenando": int(ex.frenando)})
             if t0 - t_imp >= 1.0:
                 t_imp = t0
                 print("%-70s pose %.2f %.2f %4.0f  conos %d  fps %.0f" % (

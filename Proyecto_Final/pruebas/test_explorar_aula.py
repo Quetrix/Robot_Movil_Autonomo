@@ -148,6 +148,22 @@ class TestExplorarAula(unittest.TestCase):
         self.assertTrue(m.cruzo(m.puertas[0]))
         self.assertGreater(m.min_dist_cono, 0.10)
 
+    def test_frena_cerca_de_un_objeto(self):
+        reloj = Reloj()
+        EX.time = CP.time = SimpleNamespace(monotonic=reloj.monotonic)
+        m = Mundo([], sep=config.CONO_SEPARACION_M)
+        args = EX.argumentos([])
+        ex = EX.Explorador(SimpleNamespace(armado=False, ir_frente=False), SimpleNamespace(), None,
+                           SimpleNamespace(pose_odom=lambda: (0, 0, 0), recorrido=0.0), SimpleNamespace(evento=print),
+                           args, FaldaPostes(m, [(0.35, 0.0, 0.03)]))
+        vx, vy, wz = ex._frenar((0, 0, 0), (0.34, 0.0, 0.5))
+        self.assertAlmostEqual(math.hypot(vx, vy), args.v_lenta)
+        self.assertEqual(wz, 0.5)
+        self.assertEqual(ex._frenar((0, 0, 0), (0.0, 0.34, 0.0)), (0.0, 0.34, 0.0))   # de lado: libre
+        ex.estado = "ATRAVESAR"                      # un cono del objetivo no frena
+        ex.puerta = {"c": (0.6, 0.0), "u": 0.0, "conos": [(0.35, 0.0), (0.35, 0.5)], "t": 0}
+        self.assertEqual(ex._frenar((0, 0, 0), (0.34, 0.0, 0.0)), (0.34, 0.0, 0.0))
+
     def test_presupuesto_de_rueda(self):
         vx, vy, wz = EX.presupuesto(0.34, 0.0, 2.0)
         self.assertLessEqual(abs(vx) + abs(vy) + config.L_GEOM * abs(wz),
