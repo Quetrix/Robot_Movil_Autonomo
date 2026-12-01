@@ -98,7 +98,11 @@ def cmd_calibrar(a):
     time.sleep(0.5)
     loco.enviar("A", 1)                              # armar: el boton lo desarma (y la prueba se cancela)
     time.sleep(0.3)
-    mov = CO.MovedorRobot(loco, odom)
+    v = a.vel
+    if v is None:                                    # sin --vel: la guardada del piso, o la de config.py
+        v = (O.cargar_calibracion(a.piso) or {}).get("v_avance_m_s") or config.V_CRUCERO_AFUERA
+    print("Velocidad de avance de la calibracion: %.2f m/s (se guarda para '%s'; 'afuera' la usa sola)" % (v, a.piso))
+    mov = CO.MovedorRobot(loco, odom, v=v)
     cal = CO.CalibracionOdometria(odom, mov, print, preguntar, piso=a.piso, ruta=a.archivo,
                                   tol_avance_pct=a.tol_pct, tol_avance_cm=a.tol_cm, tol_giro_grados=a.tol_grados,
                                   con_un_metro=a.un_metro, solo=a.solo)
@@ -213,6 +217,8 @@ def main(lista=None):
     sub = p.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("calibrar", help="odometria del piso (avance 2 m y 1 m, giros de 90 a cada lado)")
     c.add_argument("--piso", default="afuera", help="nombre del piso (afuera)")
+    c.add_argument("--vel", type=float, default=None, help="velocidad de avance, m/s: se guarda con la calibracion y "
+                   "'afuera' la usa (por defecto la ya guardada del piso, o %.2f)" % config.V_CRUCERO_AFUERA)
     c.add_argument("--solo", choices=("giros", "validacion"), help="empezar en los giros o en la validacion")
     c.add_argument("--un-metro", dest="un_metro", action="store_true", default=None, help="medir tambien 1 m sin preguntar")
     c.add_argument("--sin-un-metro", dest="un_metro", action="store_false", help="no medir 1 m")

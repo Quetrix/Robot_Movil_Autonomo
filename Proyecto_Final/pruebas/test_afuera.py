@@ -233,6 +233,16 @@ class TestAfuera(unittest.TestCase):
         self.assertAlmostEqual(math.degrees(af.sobrepaso_rad), 12.0)
         self.assertAlmostEqual(af.desvio_m_por_m, 0.02)
 
+    def test_velocidad_sale_de_la_calibracion(self):
+        O.RUTA_CALIBRACION.write_text(json.dumps({"activo": "afuera", "pisos": {"afuera": {
+            "radio": 0.03, "l_der": 0.15, "l_izq": 0.15, "v_avance_m_s": 0.33}}}))
+        self.assertAlmostEqual(AF.Afuera(Mundo([]), Mundo([]), None, Mundo([]), Mundo([]), args()).a.vel, 0.33)
+        self.assertAlmostEqual(AF.Afuera(Mundo([]), Mundo([]), None, Mundo([]), Mundo([]), args(vel=0.4)).a.vel, 0.4)
+
+    def test_velocidad_sin_calibracion_es_la_de_config(self):
+        self.assertAlmostEqual(AF.Afuera(Mundo([]), Mundo([]), None, Mundo([]), Mundo([]), args()).a.vel,
+                               config.V_CRUCERO_AFUERA)
+
     def test_compensa_el_desvio_calibrado(self):
         """El robot se va 4 cm/m a la izquierda sin que la odometria lo vea; con el desvio calibrado
         lo compensa y termina mas cerca de la recta."""

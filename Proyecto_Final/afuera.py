@@ -84,6 +84,13 @@ class Afuera:
         self._t_vis = 0.0
         self._armado_antes = False
         cal = O.cargar_calibracion(a.piso) or {}
+        v_cal = cal.get("v_avance_m_s")
+        if getattr(self.a, "vel", None) is None:           # sin --vel: la velocidad con que se calibro el piso
+            self.a.vel = float(v_cal) if v_cal else config.V_CRUCERO_AFUERA
+        elif v_cal and abs(self.a.vel - v_cal) > 0.01:
+            self.reg.evento("AFUERA OJO: vel %.2f m/s distinta de la calibrada (%.2f): el sobrepaso puede variar" % (self.a.vel, v_cal))
+            print("OJO: --vel %.2f m/s no es la velocidad con que se calibro (%.2f). Recalibrar: robot_total.py calibrar --vel %.2f" % (
+                self.a.vel, v_cal, self.a.vel))
         self.sobrepaso_m = cal.get("sobrepaso_avance_m", 0.02)
         self.sobrepaso_rad = math.radians(cal.get("sobrepaso_giro_grados", 8.0))
         self.desvio_m_por_m = (cal.get("desvio_lateral_cm_por_m") or 0.0) / 100.0 if not getattr(a, "sin_desvio", False) else 0.0
@@ -435,7 +442,8 @@ def opciones(p):
     g.add_argument("--giros", default="-90,90", help="giro entre tramos, grados (- = derecha): -90,90")
     g.add_argument("--piso", default="afuera", help="calibracion de odometria a usar (afuera)")
     g.add_argument("--segmento", type=float, default=1.0, help="se detiene a mirar cada tantos m (1.0)")
-    g.add_argument("--vel", type=float, default=config.V_CRUCERO_AFUERA, help="avance, m/s (%.2f)" % config.V_CRUCERO_AFUERA)
+    g.add_argument("--vel", type=float, default=None, help="avance, m/s (por defecto la velocidad guardada en la calibracion "
+                                                         "del piso; sin calibracion %.2f)" % config.V_CRUCERO_AFUERA)
     g.add_argument("--w", type=float, default=2.0, help="giro en el sitio, rad/s (2.0, como en la calibracion)")
     g.add_argument("--adelanto", type=float, default=0.6, help="la recta se sigue apuntando a esto adelante, m")
     g.add_argument("--alcance", type=float, default=3.5, help="no usa conos mas lejos que esto, m")

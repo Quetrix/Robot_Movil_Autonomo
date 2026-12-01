@@ -1,6 +1,6 @@
 # Estado del robot — documento de traspaso
 
-**Última actualización:** 1 dic 2026, 16:00 (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
+**Última actualización:** 1 dic 2026, 17:00 (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
 
 Este archivo es el punto de partida para cualquiera del equipo que trabaje con el robot. Dice qué funciona, qué falta, cómo conectarse y qué cuidar. **Cada prueba o cambio se anota aquí** (ver [cómo mantenerlo](#cómo-mantener-este-documento)). El paso a paso de cada prueba está en [`Proyecto_Final/GUIA_PRUEBAS.md`](Proyecto_Final/GUIA_PRUEBAS.md); la arquitectura, el protocolo y el pinout, en [`Proyecto_Final/README.md`](Proyecto_Final/README.md).
 
@@ -225,6 +225,7 @@ Después de cada prueba o cambio:
 
 ## Bitácora de pruebas
 
+- **17:00, rama `1Diciembre`: velocidad de avance de afuera guardada con la calibración.** Primera prueba real de `robot_total.py afuera`: funcionó perfecto; el piso de afuera es rugoso y se quiere ir más rápido. La velocidad hasta ahora era `V_CRUCERO_AFUERA` = 0.25 m/s (giros a 2 rad/s). Ahora `robot_total.py calibrar --vel V` calibra a esa velocidad y la guarda en `calibracion_odometria.json` (`v_avance_m_s` del piso; sin `--vel` usa la ya guardada del piso, o 0.25). `robot_total.py afuera` la toma sola de la calibración del piso (`--vel` solo la reemplaza, y avisa si no coincide con la calibrada: el sobrepaso depende de la velocidad, hay que recalibrar a la nueva). `config.py` no cambia. 2 tests nuevos, 147 en total. Pendiente: recalibrar afuera a la velocidad nueva (probar 0.35 m/s; tope de rueda 0.38 m/s, el empujón anti-atasco usa hasta 0.38).
 Lo más reciente arriba.
 
 ### 1 dic 2026
