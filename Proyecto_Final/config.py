@@ -69,6 +69,11 @@ ROBOT_ANCHO_M = 0.20          # con ruedas [MEDIR]
 ROBOT_LARGO_M = 0.20
 V_CRUCERO = 0.20              # ~66 RPM de rueda (radio 0.029)
 V_CRUCE = 0.15
+V_CRUCERO_AFUERA = 0.25       # RUTA/ALINEAR sin obstaculos (afuera): mas rapido para pasar el hueco del piso tras P1
+# Presupuesto de rueda: |v_rueda| <= |vx|+|vy|+L*|wz| no puede pasar de RPM_MAX (0.38 m/s). Con 0.20 m/s y
+# wz = W_MAX (0.31 m/s de giro) se pedian 0.51 m/s: el avance caia a ~0.13 m/s en toda la curva (30 nov).
+# ir_a limita wz a lo que sobra del presupuesto: la curva se cierra sin frenar el avance.
+PRESUPUESTO_RUEDA = 0.95
 V_APROX = 0.15               # (antes 0.08 = 26 RPM: no arranca; ver V_RUEDA_MIN)
 W_MAX = math.radians(120)     # (antes 60: el giro en el sitio no arrancaba)
 K_POS = 1.2                   # [1/s] ganancia de posicion
@@ -92,6 +97,8 @@ BARRIDO_RUTA_PERIODO_S = 5.0  # pico de giro = 2*pi/T * A = 0.66 rad/s (< 0.8: l
 ACERCAR_MAX = 2               # BUSCAR sin puerta pero con un cono o mancha naranja: acercarse y volver a mirar (veces por puerta)
 ACERCAR_VISTA_M = 1.2         # con un cono: punto de vista a esto antes de la puerta (sobre su normal del croquis)
 ACERCAR_PASO_M = 0.5          # con solo una mancha (sin distancia): avance hacia ella
+PUERTA_LATERAL_MAX_M = 0.8    # una puerta vista se acepta solo si su centro cae a menos de esto, de lado, de la linea del croquis
+VISION_WZ_MAX = 0.25          # [rad/s] con mas giro que esto la imagen llega con retardo: no se usa para ubicar puertas
 RADIO_PUERTA_CROQUIS = 2.5    # una puerta vista se acepta si esta a menos de esto de la del croquis (antes 1.5)
 # Obstaculos solo dentro del aula: con un nombre de puerta ("P3"), antes de cruzarla no se frena ni
 # se esquiva y el TF queda quieto al frente. None = siempre activos. Queda en None porque el croquis

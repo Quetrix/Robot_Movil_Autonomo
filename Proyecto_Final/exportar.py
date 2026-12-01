@@ -4,6 +4,7 @@
     python3 exportar.py                       # el registro mas reciente
     python3 exportar.py registros/20261124_101500
     python3 exportar.py --zip                 # ademas arma <carpeta>.zip para compartir
+    python3 exportar.py --ultimas 3           # las 3 corridas mas recientes en un solo ultimas_3.zip
 
 Genera en la misma carpeta:
   loco_L.csv   t_pi, seq, ms, conteos, ref RPM, PWM, flags y RPM medidas
@@ -98,11 +99,36 @@ def exportar(carpeta):
     print(texto)
 
 
+def _zip_varias(carpetas):
+    """Un zip con cada corrida en su subcarpeta (nav.csv, eventos.txt, fotos, crudos y CSV)."""
+    import zipfile
+    nombre = "ultimas_%d.zip" % len(carpetas)
+    with zipfile.ZipFile(nombre, "w", zipfile.ZIP_DEFLATED) as z:
+        for c in carpetas:
+            base = os.path.basename(c.rstrip("/\\"))
+            for raiz, _, archivos in os.walk(c):
+                for f in archivos:
+                    ruta = os.path.join(raiz, f)
+                    z.write(ruta, os.path.join(base, os.path.relpath(ruta, c)))
+    return os.path.abspath(nombre)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("carpeta", nargs="?")
     p.add_argument("--zip", action="store_true")
+    p.add_argument("--ultimas", type=int, metavar="N",
+                   help="exporta las N corridas mas recientes y arma UN zip (ultimas_N.zip) para compartir")
     a = p.parse_args()
+    if a.ultimas:
+        carpetas = sorted(glob.glob(os.path.join(config.CARPETA_REGISTROS, "*")))[-a.ultimas:]
+        carpetas = [c for c in carpetas if os.path.isdir(c)]
+        if not carpetas:
+            sys.exit("No hay registros en %s/" % config.CARPETA_REGISTROS)
+        for c in carpetas:
+            exportar(c.rstrip("/\\"))
+        print("Comprimido:", _zip_varias(carpetas))
+        return
     carpeta = a.carpeta or max(glob.glob(os.path.join(config.CARPETA_REGISTROS, "*")), default=None)
     if not carpeta or not os.path.isdir(carpeta):
         sys.exit("No hay registros en %s/" % config.CARPETA_REGISTROS)

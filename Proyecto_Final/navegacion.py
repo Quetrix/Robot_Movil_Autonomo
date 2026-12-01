@@ -51,6 +51,7 @@ class Navegador:
         self._meta = None
         self._perfil = None
         self._wz_prev = 0.0
+        self._t_rechazo = -9.0
         self._buscar_sub, self._buscar_t, self._err_prev = "girar", 0.0, None
         self._pistas = []                # conos (odom) y manchas (rumbo odom) vistos en BUSCAR
         self._acercamientos = 0
@@ -108,13 +109,17 @@ class Navegador:
         d = math.hypot(ex, ey)
         v = min(v_max, config.K_POS * d)
         vx, vy = (v * ex / d, v * ey / d) if d > 1e-3 else (0.0, 0.0)
-        wz = saturar(config.K_RUMBO * envolver(rumbo_odom - pose[2]), config.W_MAX)
+        sobra = config.PRESUPUESTO_RUEDA * config.RPM_MAX * 2 * math.pi / 60 * config.RADIO_RUEDA - abs(vx) - abs(vy)
+        wz = saturar(config.K_RUMBO * envolver(rumbo_odom - pose[2]), min(config.W_MAX, max(0.0, sobra) / config.L_GEOM))
         if d > 1e-3 and self.obstaculos_activos:
             self.libre = self.falda.pasillo(math.atan2(vy, vx), ancho=ancho, ignorar=ignorar)
             escala = max(0.0, min(1.0, (self.libre - 0.1) / 0.5))   # frena al acercarse
             vx, vy = vx * escala, vy * escala
         self.cmd = (vx, vy, wz)
         return d
+
+    def v_crucero(self):
+        return config.V_CRUCERO if self.obstaculos_activos else config.V_CRUCERO_AFUERA
 
     def rumbo_hacia(self, xy_odom):
         pose = self.odom.pose_odom()
@@ -133,7 +138,7 @@ class Navegador:
         self._t_vision = r["t"]
         pose = self.odom.pose_odom()
         obj = self.objetivo()
-        if abs(self._wz_prev) > 0.8:         # girando rapido: imagen movida y con retardo, no ubica
+        if abs(self._wz_prev) > config.VISION_WZ_MAX:   # girando: imagen movida y con retardo, no ubica
             return
         if self.estado == "BUSCAR" and self._buscar_sub != "mirar":
             return
@@ -168,8 +173,9 @@ class Navegador:
         (4 % de error en distancia a 3 m = +-20 grados), asi que lejos manda el rumbo del croquis y
         cerca se acepta la medicion, limitada a +-30 grados del croquis."""
         rumbo_mapa = self._rumbo_odom(p.rumbo)
-        if r["puerta"]:
-            cx, cy, rumbo, dist, conos = r["puerta"]
+        par = self._elegir_par(r, pose, p)
+        if par:
+            cx, cy, rumbo, dist, conos = par
             c = a_global(pose, (cx, cy))
             medido = envolver(pose[2] + rumbo)
             peso = 0.0 if dist > 1.5 else 0.7
@@ -199,6 +205,33 @@ class Navegador:
                     q["conos"] = [(m[0] + dx, m[1] + dy) for m in q["conos"]]
                     q["t"] = r["t"]
                     break
+
+    def _elegir_par(self, r, pose, p):
+        """Entre los pares de conos vistos, el que cuadra con la puerta buscada: cerca de la memoria si ya
+        hay una, y si no, cerca de la linea del croquis (de lado a menos de PUERTA_LATERAL_MAX_M). Antes se
+        tomaba el par mas cercano al robot, que puede ser un cono de la puerta con otro de atras."""
+        pares = r.get("pares")
+        if pares is None:
+            pares = [r["puerta"]] if r["puerta"] else []
+        centro = self.odom.mundo_a_odom((p.x, p.y))
+        n_rumbo = self._rumbo_odom(p.rumbo)
+        lado = (-math.sin(n_rumbo), math.cos(n_rumbo))
+        mejor = None
+        for par in pares:
+            c = a_global(pose, (par[0], par[1]))
+            if self.puerta is not None:
+                d = math.dist(c, self.puerta["c"])
+                valido = d < 0.4
+            else:
+                d = math.dist(c, centro)
+                lateral = abs((c[0] - centro[0]) * lado[0] + (c[1] - centro[1]) * lado[1])
+                valido = d < config.RADIO_PUERTA_CROQUIS and lateral < config.PUERTA_LATERAL_MAX_M
+            if valido and (mejor is None or d < mejor[0]):
+                mejor = (d, par)
+        if mejor is None and pares and self.puerta is None and r["t"] - self._t_rechazo > 2.0:
+            self._t_rechazo = r["t"]
+            self.reg.evento("Par de conos descartado: no cuadra con %s (%d pares)" % (p.nombre, len(pares)))
+        return mejor[1] if mejor else None
 
     def _anotar_pistas(self, r, pose, p):
         """Guarda lo que se ve mirando quieto sin formar puerta: conos sueltos cerca de la puerta del
@@ -243,7 +276,7 @@ class Navegador:
         if self.puerta is not None:
             return self.cambiar("ALINEAR", "puerta vista al acercarse")
         meta, rumbo = self._plan_ac
-        d = self.ir_a(meta, rumbo, config.V_CRUCERO)
+        d = self.ir_a(meta, rumbo, self.v_crucero())
         if d < 0.12 or ahora - self.t_estado > 10:
             self.buscar_fase = 0
             return self.cambiar("BUSCAR", "acercamiento %d terminado" % self._acercamientos)
@@ -334,13 +367,13 @@ class Navegador:
             if math.dist(self.odom.pose_odom()[:2], centro) < config.BARRIDO_RUTA_DESDE_M:
                 rumbo += math.radians(config.BARRIDO_RUTA_AMPLITUD_DEG) * math.sin(
                     2 * math.pi * (ahora - self.t_estado) / config.BARRIDO_RUTA_PERIODO_S)
-            d = self.ir_a(meta, rumbo, config.V_CRUCERO)
+            d = self.ir_a(meta, rumbo, self.v_crucero())
             if d < 0.25:
                 self.buscar_fase = 0
                 return self.cambiar("BUSCAR", "no veo %s" % obj["puerta"].nombre)
         elif obj["tipo"] == "paso":
             meta = self.odom.mundo_a_odom(obj["xy"])
-            if self.ir_a(meta, self.rumbo_hacia(meta), config.V_CRUCERO) < 0.15:
+            if self.ir_a(meta, self.rumbo_hacia(meta), self.v_crucero()) < 0.15:
                 return self.siguiente()
         else:   # fin: acercarse buscando el marcador
             if self.vision is not None:
@@ -350,7 +383,7 @@ class Navegador:
             fin = obj["xy"]
             aprox = (fin[0] - 0.6 * math.cos(obj["rumbo"]), fin[1] - 0.6 * math.sin(obj["rumbo"]))
             meta = self.odom.mundo_a_odom(aprox)
-            if self.ir_a(meta, self._rumbo_odom(obj["rumbo"]), config.V_CRUCERO) < 0.1:
+            if self.ir_a(meta, self._rumbo_odom(obj["rumbo"]), self.v_crucero()) < 0.1:
                 self.buscar_fase = 0
                 return self.cambiar("BUSCAR", "sin ArUco a la vista")
         if self.bloqueado():
@@ -407,7 +440,7 @@ class Navegador:
         p = self.puerta
         n = (math.cos(p["rumbo"]), math.sin(p["rumbo"]))
         meta = (p["c"][0] - config.D_APROX_PUERTA * n[0], p["c"][1] - config.D_APROX_PUERTA * n[1])
-        d = self.ir_a(meta, p["rumbo"], config.V_CRUCERO, ignorar=self.ignorar_conos())
+        d = self.ir_a(meta, p["rumbo"], self.v_crucero(), ignorar=self.ignorar_conos())
         err = abs(envolver(p["rumbo"] - self.odom.pose_odom()[2]))
         if d < config.TOL_POS * 2 and err < config.TOL_RUMBO:
             return self.cambiar("CRUZAR")
@@ -473,6 +506,8 @@ class Navegador:
             "xo": "%.3f" % po[0], "yo": "%.3f" % po[1], "tho": "%.1f" % math.degrees(po[2]),
             "vx": "%.3f" % self.cmd[0], "vy": "%.3f" % self.cmd[1], "wz": "%.3f" % self.cmd[2],
             "libre": "%.2f" % min(self.libre, 9.99), "conos": len(r["conos"]),
-            "puerta_vista": int(r["puerta"] is not None), "aruco": int(r["aruco"] is not None),
+            "puerta_vista": int(r["puerta"] is not None), "pares": len(r.get("pares") or []),
+            "pc_x": "%.3f" % self.puerta["c"][0] if self.puerta else "", "pc_y": "%.3f" % self.puerta["c"][1] if self.puerta else "",
+            "pc_th": "%.1f" % math.degrees(self.puerta["rumbo"]) if self.puerta else "", "aruco": int(r["aruco"] is not None),
             "ir_f": int(self.loco.ir_frente), "ir_t": int(self.perc.ir_trasero), "armado": int(self.loco.armado),
         }

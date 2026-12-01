@@ -442,9 +442,10 @@ def ubicar_conos(conos, modelo, alto_cono):
     return conos
 
 
-def buscar_puerta(conos):
-    """Par de conos separado ~0.5 m mas cercano. Devuelve (cx, cy, rumbo_cruce) en marco robot."""
-    mejor = None
+def buscar_pares(conos):
+    """Todos los pares de conos separados ~0.5 m: lista de (cx, cy, rumbo_cruce, distancia, (cono_a, cono_b))
+    en marco robot, del mas cercano al mas lejano. La navegacion escoge el que cuadra con el croquis."""
+    pares = []
     for i in range(len(conos)):
         for j in range(i + 1, len(conos)):
             a, b = conos[i], conos[j]
@@ -455,10 +456,14 @@ def buscar_puerta(conos):
             nx, ny = -(b["yr"] - a["yr"]), b["xr"] - a["xr"]
             if nx * cx + ny * cy < 0:           # la normal apunta hacia adelante (lejos del robot)
                 nx, ny = -nx, -ny
-            d = math.hypot(cx, cy)
-            if mejor is None or d < mejor[3]:
-                mejor = (cx, cy, math.atan2(ny, nx), d, ((a["xr"], a["yr"]), (b["xr"], b["yr"])))
-    return mejor
+            pares.append((cx, cy, math.atan2(ny, nx), math.hypot(cx, cy), ((a["xr"], a["yr"]), (b["xr"], b["yr"]))))
+    return sorted(pares, key=lambda p: p[3])
+
+
+def buscar_puerta(conos):
+    """Par de conos separado ~0.5 m mas cercano. Devuelve (cx, cy, rumbo_cruce) en marco robot."""
+    pares = buscar_pares(conos)
+    return pares[0] if pares else None
 
 
 def detectar_y_ubicar(bgr, cfg):
@@ -583,11 +588,12 @@ class Vision:
         for m in manchas:                         # solo direccion: sin forma no hay distancia fiable
             m["rumbo"] = self.modelo.rumbo(m["x"] + m["w"] / 2, m["y"] + m["h"] / 2)
         ubicar_conos(conos, self.modelo, self.cfg["alto_cono_m"])
-        puerta = buscar_puerta(conos)
+        pares = buscar_pares(conos)
+        puerta = pares[0] if pares else None
         aruco = None
         if self.buscar_aruco_siempre or n % config.ARUCO_CADA_N_CUADROS == 0:
             aruco = self.aruco.detectar(cv2.cvtColor(cuadro, cv2.COLOR_BGR2GRAY))
-        self.resultado = {"t": t, "conos": conos, "puerta": puerta, "aruco": aruco, "manchas": manchas}
+        self.resultado = {"t": t, "conos": conos, "puerta": puerta, "aruco": aruco, "manchas": manchas, "pares": pares}
         return self.resultado
 
     def _bucle(self):
