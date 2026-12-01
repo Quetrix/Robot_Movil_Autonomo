@@ -1,0 +1,280 @@
+"""Parte Afuera de robot_total.py (afuera.py) en un mundo cinematico rapido, sin robot:
+python3 -m unittest pruebas.test_afuera   (desde Proyecto_Final)."""
+import argparse
+import json
+import math
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import afuera as AF
+import config
+import odometria as O
+
+DT = 0.05
+
+
+class Reloj:
+    """Reloj simulado: afuera.py y la camara falsa lo usan en vez del reloj real (pruebas instantaneas)."""
+    t = 1000.0
+
+    @classmethod
+    def monotonic(cls):
+        return cls.t
+
+
+class Mundo:
+    """Pose real y pose de odometria por separado. La odometria mide el avance con error de escala y
+    no ve una deriva de rumbo mientras avanza. La camara ve conos a menos de 3.5 m en +-30 grados."""
+
+    def __init__(self, puertas, escala=0.0, deriva_dps=0.0, x=0.0, y=0.0, th=0.0):
+        self.real = [x, y, th]
+        self.odo = [0.0, 0.0, th]
+        self.recorrido = 0.0
+        self.puertas = puertas                  # [(cx, cy, normal_rad)], conos a +-0.3175 del centro
+        self.escala, self.deriva = escala, math.radians(deriva_dps)
+        self.cmd = (0.0, 0.0, 0.0)
+        self.armado = True
+        self.cono_oculto = None                 # (indice_puerta, 0|1): ese cono no se ve
+        self.minimos = {}                       # distancia minima del robot al centro de cada puerta
+
+    # --- loco / perc / odom / reg
+    def velocidad(self, vx, vy, wz):
+        self.cmd = (vx, vy, wz)
+
+    def parar(self):
+        self.cmd = (0.0, 0.0, 0.0)
+
+    def enviar(self, *a):
+        pass
+
+    def keepalive(self):
+        pass
+
+    def evento(self, *a):
+        pass
+
+    def pose_odom(self):
+        return tuple(self.odo)
+
+    def avanzar(self):
+        vx, _, wz = self.cmd
+        x, y, th = self.real
+        self.real = [x + vx * math.cos(th) * DT, y + vx * math.sin(th) * DT,
+                     th + wz * DT + (self.deriva * DT if abs(vx) > 0.02 else 0.0)]
+        ox, oy, oth = self.odo
+        d = vx * DT * (1 + self.escala)
+        self.odo = [ox + d * math.cos(oth), oy + d * math.sin(oth), O.envolver(oth + wz * DT)]
+        self.recorrido += abs(d)
+        for k, (cx, cy, _) in enumerate(self.puertas):
+            dist = math.hypot(self.real[0] - cx, self.real[1] - cy)
+            self.minimos[k] = min(self.minimos.get(k, 9.0), dist)
+        Reloj.t += DT
+
+    def conos(self):
+        for k, (cx, cy, n) in enumerate(self.puertas):
+            for lado, s in enumerate((1, -1)):
+                if self.cono_oculto == (k, lado):
+                    continue
+                yield cx - s * 0.3175 * math.sin(n), cy + s * 0.3175 * math.cos(n)
+
+    @property
+    def resultado(self):
+        x, y, th = self.real
+        out = []
+        for cx, cy in self.conos():
+            dx, dy = cx - x, cy - y
+            lx, ly = math.cos(th) * dx + math.sin(th) * dy, -math.sin(th) * dx + math.cos(th) * dy
+            d, ang = math.hypot(lx, ly), math.atan2(ly, lx)
+            if 0.3 < d < 3.5 and abs(ang) < math.radians(30):
+                out.append({"xr": lx, "yr": ly, "dist": d, "rumbo": ang})
+        return {"t": Reloj.t, "conos": out}
+
+
+def args(**kw):
+    p = argparse.ArgumentParser()
+    AF.opciones(p)
+    a = p.parse_args([])
+    for k, v in kw.items():
+        setattr(a, k, v)
+    return AF.preparar_args(a)
+
+
+def correr(mundo, a, vision=True, pasos=8000):
+    af = AF.Afuera(mundo, mundo, mundo if vision else None, mundo, mundo, a)
+    af.verboso = False
+    estados = []
+    for _ in range(pasos):
+        af.paso()
+        if not estados or estados[-1] != af.estado:
+            estados.append(af.estado)
+        if af.estado == "ADENTRO":
+            break
+        mundo.avanzar()
+    return af, estados
+
+
+# Recorrido de prueba: 3 m al este cruzando P1 (x=2), derecha, 2 m al sur cruzando P2 (y=-1.2).
+P1 = (2.0, 0.0, 0.0)
+P2 = (3.0, -1.2, -math.pi / 2)
+
+
+class TestAfuera(unittest.TestCase):
+    def setUp(self):
+        self._ruta = O.RUTA_CALIBRACION
+        O.RUTA_CALIBRACION = Path(tempfile.mkdtemp()) / "cal.json"        # sin calibracion guardada
+        self._time = AF.time
+        AF.time = Reloj
+
+    def tearDown(self):
+        O.RUTA_CALIBRACION = self._ruta
+        AF.time = self._time
+
+    def test_ruta_del_diagrama(self):
+        pasos = AF.ruta()
+        self.assertEqual([p["tipo"] for p in pasos], ["tramo", "giro", "verificar", "tramo", "giro", "verificar", "tramo"])
+        self.assertEqual([p["m"] for p in pasos if p["tipo"] == "tramo"], [3.5, 6.3, 2.0])
+        self.assertEqual([p["grados"] for p in pasos if p["tipo"] == "giro"], [-90.0, 90.0])   # derecha, izquierda
+
+    def test_recorre_los_estados_y_termina(self):
+        m = Mundo([P1, P2])
+        af, estados = correr(m, args(tramos="3.0,2.0", giros="-90"))
+        self.assertEqual(af.estado, "ADENTRO")
+        for e in ("MIRAR", "AVANZAR", "GIRO", "VERIFICAR"):
+            self.assertIn(e, estados)
+        self.assertAlmostEqual(m.real[0], 3.0, delta=0.12)
+        self.assertAlmostEqual(m.real[1], -2.0, delta=0.12)
+
+    def test_cruza_por_el_centro_de_puertas_corridas(self):
+        """Las puertas reales estan 0.25 m corridas de la ruta planeada: pasa por su centro igual."""
+        m = Mundo([(2.0, 0.25, 0.0), (3.25, -1.2, -math.pi / 2)])
+        af, _ = correr(m, args(tramos="3.0,2.0", giros="-90"))
+        self.assertLess(m.minimos[0], 0.08)
+        self.assertLess(m.minimos[1], 0.10)
+        self.assertGreater(len(af.correcciones), 2)
+
+    def test_la_vision_corrige_la_deriva_de_rumbo(self):
+        sin, con = Mundo([P1, P2], deriva_dps=1.0), Mundo([P1, P2], deriva_dps=1.0)
+        correr(sin, args(tramos="3.0,2.0", giros="-90"), vision=False)
+        correr(con, args(tramos="3.0,2.0", giros="-90"))
+        self.assertLess(con.minimos[1], sin.minimos[1])
+        self.assertLess(con.minimos[1], 0.12)
+
+    def test_un_solo_cono_corrige_hacia_el_lado_correcto(self):
+        m = Mundo([(2.5, 0.25, 0.0)], x=0.0)
+        m.cono_oculto = (0, 1)                               # solo se ve el cono izquierdo (y = 0.5675)
+        af, _ = correr(m, args(tramos="3.0", giros=""))
+        conos = [c for c in af.correcciones if c["que"].startswith("cono")]
+        self.assertTrue(conos)
+        self.assertEqual(conos[0]["que"], "cono izquierdo")
+        self.assertGreater(conos[0]["lateral"], 0.15)         # el centro esta a la izquierda: corre la recta
+        self.assertLess(m.minimos[0], 0.2)
+
+    def test_ignora_una_puerta_lejos_de_la_recta(self):
+        """Una puerta a 1.5 m de lado (la de mas adelante que asoma) no mueve la recta."""
+        m = Mundo([(2.0, 1.5, 0.0)])
+        af, _ = correr(m, args(tramos="3.0", giros=""))
+        self.assertEqual(af.correcciones, [])
+        self.assertAlmostEqual(m.real[1], 0.0, delta=0.05)
+
+    def test_ignora_una_puerta_cruzada_de_lado(self):
+        """Una puerta que se cruzaria de lado (normal a 90 grados del rumbo) no cuenta como puerta."""
+        m = Mundo([(2.0, 0.3, math.pi / 2)])
+        af, _ = correr(m, args(tramos="3.0", giros=""))
+        self.assertFalse([c for c in af.correcciones if c["que"] == "puerta"])
+
+    def test_ancla_el_final_del_tramo_a_la_puerta(self):
+        """Tramo largo (6 m) con la odometria 5 % larga: el largo fijo se queda ~30 cm corto; anclado
+        a 0.5 m pasando la puerta (en x=5.5) termina cerca de x=6."""
+        p = (5.5, 0.0, 0.0)
+        fijo, ancla = Mundo([p], escala=0.05), Mundo([p], escala=0.05)
+        correr(fijo, args(tramos="6.0", giros=""))
+        correr(ancla, args(tramos="6.0", giros="", tras_puerta="0.5"))
+        self.assertLess(fijo.real[0], 5.8)
+        self.assertAlmostEqual(ancla.real[0], 6.0, delta=0.1)
+        self.assertLess(abs(ancla.real[0] - 6.0), abs(fijo.real[0] - 6.0))
+
+    def test_ancla_de_la_puerta_vista_al_verificar(self):
+        """La puerta del tramo 2 se ve al verificar tras el giro: el ancla vale para ese tramo."""
+        m = Mundo([P1, (3.0, -2.5, -math.pi / 2)], escala=0.05)
+        correr(m, args(tramos="3.0,3.3", giros="-90", tras_puerta=",0.5"))
+        self.assertAlmostEqual(m.real[1], -3.0, delta=0.1)
+
+    def test_ancla_acotada(self):
+        m = Mundo([(1.0, 0.0, 0.0)])                          # puerta mucho antes de lo esperado
+        af, _ = correr(m, args(tramos="3.0", giros="", tras_puerta="0.2", ancla_max=0.5))
+        self.assertAlmostEqual(m.real[0], 2.5, delta=0.1)     # no 1.2: el ancla no baja de 3.0 - 0.5
+
+    def test_sin_vision_por_odometria(self):
+        m = Mundo([P1, P2])
+        af, _ = correr(m, args(tramos="3.0,2.0", giros="-90", sin_barrido=True), vision=False)
+        self.assertEqual(af.estado, "ADENTRO")
+        self.assertEqual(af.correcciones, [])
+
+    def test_barrido_tras_el_giro_si_no_ve_la_puerta(self):
+        """Tras el giro no hay nada al frente: barre (+-30, +-55), vuelve al rumbo y sigue el tramo."""
+        m = Mundo([P1])
+        af, estados = correr(m, args(tramos="3.0,2.0", giros="-90"))
+        self.assertIn("BARRIDO", estados)
+        self.assertEqual(af.estado, "ADENTRO")
+        self.assertAlmostEqual(m.real[0], 3.0, delta=0.12)        # el barrido no lo saco de la recta
+        self.assertAlmostEqual(m.real[1], -2.0, delta=0.15)
+
+    def test_usa_la_calibracion_del_piso(self):
+        O.RUTA_CALIBRACION.write_text(json.dumps({"activo": "afuera", "pisos": {"afuera": {
+            "radio": 0.03, "l_der": 0.15, "l_izq": 0.15, "sobrepaso_avance_m": 0.05, "sobrepaso_giro_grados": 12.0,
+            "desvio_lateral_cm_por_m": 2.0}}}))
+        af = AF.Afuera(Mundo([]), Mundo([]), None, Mundo([]), Mundo([]), args())
+        self.assertAlmostEqual(af.sobrepaso_m, 0.05)
+        self.assertAlmostEqual(math.degrees(af.sobrepaso_rad), 12.0)
+        self.assertAlmostEqual(af.desvio_m_por_m, 0.02)
+
+    def test_compensa_el_desvio_calibrado(self):
+        """El robot se va 4 cm/m a la izquierda sin que la odometria lo vea; con el desvio calibrado
+        lo compensa y termina mas cerca de la recta."""
+        def mundo():
+            m = Mundo([])
+            return m
+        sin, con = mundo(), mundo()
+        for m in (sin, con):
+            m.deriva = 0.0
+        a_sin = args(tramos="4.0", giros="")
+        correr_con_desvio(sin, a_sin, 0.0)
+        correr_con_desvio(con, args(tramos="4.0", giros=""), 0.04)
+        self.assertLess(abs(con.real[1]), abs(sin.real[1]))
+
+    def test_paro_vuelve_a_espera(self):
+        m = Mundo([P1])
+        af = AF.Afuera(m, m, m, m, m, args(tramos="3.0", giros=""))
+        af.verboso = False
+        for _ in range(40):
+            af.paso()
+            m.avanzar()
+        self.assertNotEqual(af.estado, "ESPERA")
+        m.armado = False
+        af.paso()
+        self.assertEqual(af.estado, "ESPERA")
+        self.assertEqual(af.cmd, (0.0, 0.0, 0.0))
+
+
+def correr_con_desvio(m, a, desvio_m_por_m):
+    """El mundo desplaza de lado al robot desvio_m_por_m por metro (como un piso inclinado)."""
+    af = AF.Afuera(m, m, None, m, m, a)
+    af.verboso = False
+    af.desvio_m_por_m = desvio_m_por_m
+    for _ in range(4000):
+        af.paso()
+        if af.estado == "ADENTRO":
+            break
+        vx = m.cmd[0]
+        m.avanzar()
+        m.real[1] += 0.04 * vx * DT                       # 4 cm/m a la izquierda, invisible a la odometria
+    return af
+
+
+if __name__ == "__main__":
+    unittest.main()

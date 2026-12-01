@@ -18,14 +18,27 @@ giro) y repite. Termina con una validacion (2 m + derecha + izquierda seguidos) 
 calibracion_odometria.json por piso. Necesita: cinta metrica, cinta de pintor y 2.5 m libres.
 El robot se arma solo al empezar; cada movimiento espera Enter; el boton lo detiene.
 
-Afuera y Adentro: proximas partes (todavia no estan en este programa).
+AFUERA (afuera.py, diagrama "Comportamiento Afuera"): 3.5 m -> derecha 90 -> 6.3 m -> izquierda 90
+-> 2.0 m, por odometria con la calibracion del piso, parando cada 1 m a mirar la puerta (o un cono)
+para corregir la recta. Termina en la entrada del laboratorio.
+
+    python3 robot_total.py afuera                   # espera el boton (o Enter); visor en :8080
+    python3 robot_total.py afuera --tramos 3.4,6.3,2.0     # ajustar un largo sin tocar el codigo
+    python3 robot_total.py afuera --sin-camara      # solo odometria
+    python3 robot_total.py afuera --sim             # simulado (croquis del enunciado, no a escala)
+
+Adentro: proxima parte (todavia no esta en este programa).
 """
 import argparse
 import math
-import sys
+import signal
+import threading
+import time
 
+import afuera as AF
 import config
 import calibracion_odometria as CO
+import odometria as O
 from registro import Registro
 
 
@@ -103,6 +116,98 @@ def cmd_calibrar(a):
     return cal
 
 
+TRAMOS_SIM = "3.1,6.7,2.0"   # en el croquis de sim.py (mapa.py, no a escala) la puerta P2 queda a 3.1 m del inicio
+
+
+def cmd_afuera(a):
+    if a.tramos is None:
+        a.tramos = TRAMOS_SIM if a.sim else "3.5,6.3,2.0"
+    AF.preparar_args(a)
+    reg = Registro(activo=not a.sin_registro)
+    if reg.carpeta:
+        reg.evento("Registro en " + reg.carpeta)
+    mundo = None
+    if a.sim:
+        import sim
+        from enlaces import Locomocion, Percepcion
+        from falda import Falda
+        mundo = sim.Mundo(reg, error_escala=a.error_sim, deriva_dps=a.deriva_sim)
+        odom = O.Odometria()
+        loco = Locomocion(None, reg, odom, puerto=mundo.puerto_loco).iniciar()
+        perc = Percepcion(None, reg, Falda(odom.pose_odom), puerto=mundo.puerto_perc).iniciar()
+        vision = None if a.sin_camara else sim.VisionSim(mundo)
+        mundo.iniciar(armar_en_s=1.0)
+    else:
+        import robot
+        a.camara = getattr(a, "camara", None)
+        odom, _, loco, perc, vision = robot.construir(a, reg)
+    if O.aplicar_calibracion(odom, a.piso):
+        print("Odometria del piso '%s': radio %.4f m, L derecha %.4f m, L izquierda %.4f m" % (
+            a.piso, odom.radio, odom.l_der, odom.l_izq))
+    else:
+        print("OJO: no hay calibracion del piso '%s' (robot_total.py calibrar): uso config.py." % a.piso)
+    reg.evento("Afuera: piso %s radio %.4f l_der %.4f l_izq %.4f tramos %s giros %s" % (
+        a.piso, odom.radio, odom.l_der, odom.l_izq, a.tramos, a.giros))
+    loco.enviar("Q", 0)                              # IR frontal apagado: el sol lo satura
+    perc.enviar("F", 0)                              # TF-Luna fijo: afuera no se esquiva
+    if vision is not None and hasattr(vision, "usar_perfil"):
+        if vision.usar_perfil(a.perfil):
+            print("Perfil de color: %s" % a.perfil)
+        else:
+            print("OJO: no existe el perfil de color '%s' (calibrarlo con ver_camara.py): sigo con '%s'." % (
+                a.perfil, vision.cfg.get("perfil")))
+    af = AF.Afuera(loco, perc, vision, odom, reg, a)
+    srv = httpd = None
+    if vision is not None and not a.sim and not a.sin_visor:
+        from http.server import ThreadingHTTPServer
+        import ver_camara
+        srv = ver_camara.Servidor(vision, 8)
+        httpd = ThreadingHTTPServer(("0.0.0.0", a.puerto), srv.manejador())
+        httpd.daemon_threads = True
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        print("Visor: " + ", ".join("http://%s:%d" % (ip, a.puerto) for ip in ver_camara.direcciones() or ["<IP de la Pi>"]))
+    if not a.sim:
+        from buscar_conos import hilo_enter
+        threading.Thread(target=hilo_enter, args=(loco,), daemon=True).start()
+    corriendo = [True]
+    signal.signal(signal.SIGINT, lambda *_: corriendo.__setitem__(0, False))
+    signal.signal(signal.SIGTERM, lambda *_: corriendo.__setitem__(0, False))
+    print("Ruta: %s. BOTON (o Enter) arranca; otra vez = paro. Ctrl+C sale." % "  ".join(
+        ("%.2f m" % p["m"]) if p["tipo"] == "tramo" else ("%s 90" % ("derecha" if p["grados"] < 0 else "izquierda"))
+        for p in af.pasos if p["tipo"] != "verificar"), flush=True)
+    t_ini = t_imp = time.monotonic()
+    try:
+        while corriendo[0]:
+            t0 = time.monotonic()
+            af.paso()
+            pm = odom.pose_odom()
+            if srv:
+                srv.extra = af.linea()
+            reg.nav({"estado": af.estado, "paso": af.i, "x": "%.3f" % pm[0], "y": "%.3f" % pm[1], "th": "%.3f" % pm[2],
+                     "vx": "%.3f" % af.cmd[0], "wz": "%.3f" % af.cmd[2], "lateral": "%.3f" % af.lateral(pm),
+                     "correcciones": len(af.correcciones)})
+            if t0 - t_imp >= 1.0:
+                t_imp = t0
+                print("%-75s pose %.2f %.2f %4.0f" % (af.linea(), pm[0], pm[1], math.degrees(pm[2])), flush=True)
+            reg.vaciar()
+            if af.estado == "ADENTRO" or (a.max_s and t0 - t_ini > a.max_s):
+                break
+            time.sleep(max(0.0, config.PERIODO_CMD_S - (time.monotonic() - t0)))
+    finally:
+        loco.parar()
+        if httpd:
+            httpd.shutdown()
+        reg.evento("Afuera fin: estado %s, %d correcciones" % (af.estado, len(af.correcciones)))
+        reg.cerrar()
+    af.mundo = mundo
+    if mundo is not None:
+        import mapa
+        print("SIM: pose real final (%.2f, %.2f, %.0f grados), choques %d, %.0f s. Trayectoria: %s" % (
+            mundo.x, mundo.y, math.degrees(mundo.th), mundo.choques, time.monotonic() - t_ini,
+            mapa.dibujar(a.dibujo, mundo.trayectoria) or a.dibujo))
+    return af
+
+
 def main(lista=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -118,9 +223,25 @@ def main(lista=None):
     c.add_argument("--sim", action="store_true", help="simulado, con respuestas automaticas")
     c.add_argument("--error-sim", type=float, default=0.05, help="error de escala de la odometria en el simulador")
     c.add_argument("--sin-registro", action="store_true")
+    f = sub.add_parser("afuera", help="recorrido de afuera por odometria con correccion por puertas y conos")
+    AF.opciones(f)
+    f.set_defaults(tramos=None)
+    f.add_argument("--perfil", default="afuera", help="perfil de color de config_conos.json (afuera)")
+    f.add_argument("--sin-camara", action="store_true", help="solo odometria")
+    f.add_argument("--camara", default=None)
+    f.add_argument("--sin-visor", action="store_true")
+    f.add_argument("--puerto", type=int, default=8080)
+    f.add_argument("--max-s", type=float, default=0)
+    f.add_argument("--sin-registro", action="store_true")
+    f.add_argument("--sim", action="store_true")
+    f.add_argument("--error-sim", type=float, default=0.03, help="error de escala de la odometria en el simulador")
+    f.add_argument("--deriva-sim", type=float, default=0.3, help="deriva de rumbo no vista por la odometria, grados/s")
+    f.add_argument("--dibujo", default="sim_afuera.png", help="(sim) dibujo de la trayectoria")
     a = p.parse_args(lista)
     if a.cmd == "calibrar":
         return cmd_calibrar(a)
+    if a.cmd == "afuera":
+        return cmd_afuera(a)
 
 
 if __name__ == "__main__":
