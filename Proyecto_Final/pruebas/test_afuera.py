@@ -41,6 +41,9 @@ class Mundo:
         self.armado = True
         self.cono_oculto = None                 # (indice_puerta, 0|1): ese cono no se ve
         self.minimos = {}                       # distancia minima del robot al centro de cada puerta
+        self.extra = []                         # conos sueltos (obstaculos): la camara los ve y el TF-Luna los mide
+        self.paredes = []                       # (px, py, nx, ny): pared por el punto p con normal n (hacia el lado libre)
+        self.choques, self._tocando = 0, set()
 
     # --- loco / perc / odom / reg
     def velocidad(self, vx, vy, wz):
@@ -73,9 +76,37 @@ class Mundo:
         for k, (cx, cy, _) in enumerate(self.puertas):
             dist = math.hypot(self.real[0] - cx, self.real[1] - cy)
             self.minimos[k] = min(self.minimos.get(k, 9.0), dist)
+        for k, (cx, cy) in enumerate(list(self.conos())):
+            if math.hypot(self.real[0] - cx, self.real[1] - cy) < 0.17 and k not in self._tocando:
+                self._tocando.add(k)
+                self.choques += 1
+        for k, (px, py, nx, ny) in enumerate(self.paredes):
+            if (self.real[0] - px) * nx + (self.real[1] - py) * ny < 0.10 and ("p", k) not in self._tocando:
+                self._tocando.add(("p", k))
+                self.choques += 1
         Reloj.t += DT
 
+    def tf_frontal(self):
+        """TF-Luna al frente (haz de ~2 grados): el cono o la pared mas cercana sobre el rumbo real."""
+        x, y, th = self.real
+        c, s = math.cos(th), math.sin(th)
+        mejor = None
+        for cx, cy in self.conos():
+            dx, dy = cx - x, cy - y
+            ad, la = c * dx + s * dy, -s * dx + c * dy
+            if ad > 0 and abs(la) < 0.07:
+                mejor = ad if mejor is None else min(mejor, ad)
+        for px, py, nx, ny in self.paredes:
+            den = c * nx + s * ny
+            if den < -1e-6:
+                t = ((px - x) * nx + (py - y) * ny) / den
+                if t > 0:
+                    mejor = t if mejor is None else min(mejor, t)
+        return mejor
+
     def conos(self):
+        for cx, cy in self.extra:
+            yield cx, cy
         for k, (cx, cy, n) in enumerate(self.puertas):
             for lado, s in enumerate((1, -1)):
                 if self.cono_oculto == (k, lado):
@@ -90,7 +121,7 @@ class Mundo:
             dx, dy = cx - x, cy - y
             lx, ly = math.cos(th) * dx + math.sin(th) * dy, -math.sin(th) * dx + math.cos(th) * dy
             d, ang = math.hypot(lx, ly), math.atan2(ly, lx)
-            if 0.3 < d < 3.5 and abs(ang) < math.radians(30):
+            if 0.15 < d < 3.5 and abs(ang) < math.radians(30):
                 out.append({"xr": lx, "yr": ly, "dist": d, "rumbo": ang})
         return {"t": Reloj.t, "conos": out}
 
@@ -242,6 +273,73 @@ class TestAfuera(unittest.TestCase):
     def test_velocidad_sin_calibracion_es_la_de_config(self):
         self.assertAlmostEqual(AF.Afuera(Mundo([]), Mundo([]), None, Mundo([]), Mundo([]), args()).a.vel,
                                config.V_CRUCERO_AFUERA)
+
+    # --- obstaculos y puertas falladas
+    def test_cono_en_la_recta_no_choca(self):
+        m = Mundo([], escala=0.02)
+        m.extra = [(1.6, 0.03)]
+        af, _ = correr(m, args(tramos="3.0", giros=""))
+        self.assertEqual(af.estado, "ADENTRO")
+        self.assertEqual(m.choques, 0)
+
+    def test_tf_para_ante_un_cono_sin_camara(self):
+        m = Mundo([])
+        m.extra = [(1.6, 0.0)]
+        af, estados = correr(m, args(tramos="3.0", giros=""), vision=False)
+        self.assertIn("OBSTACULO", estados)
+        self.assertEqual(m.choques, 0)
+        self.assertEqual(af.estado, "ADENTRO")
+
+    def test_sin_obstaculos_es_como_antes(self):
+        m = Mundo([])
+        m.extra = [(1.6, 0.0)]
+        af, estados = correr(m, args(tramos="3.0", giros="", sin_obstaculos=True), vision=False)
+        self.assertNotIn("OBSTACULO", estados)
+        self.assertGreater(m.choques, 0)
+
+    def test_pared_cerca_del_final_da_el_tramo_por_terminado(self):
+        m = Mundo([])
+        m.paredes = [(2.75, 0.0, -1.0, 0.0)]                 # pared en x = 2.75, el tramo era de 3.0 m
+        af, estados = correr(m, args(tramos="3.0", giros=""), vision=False)
+        self.assertIn("OBSTACULO", estados)
+        self.assertEqual(af.estado, "ADENTRO")
+        self.assertEqual(m.choques, 0)
+
+    def _afuera_en_tramo(self, odo, puerta_mem, **kw):
+        m = Mundo([])
+        m.real, m.odo = list(odo), list(odo)
+        af = AF.Afuera(m, m, None, m, m, args(tramos="4.0", giros="", **kw))
+        af.verboso = False
+        af.i, af.estado = 0, "AVANZAR"
+        af.S = af.Q = (0.0, 0.0)
+        af.psi, af.largo, af.seg_fin = 0.0, 4.0, 4.0
+        af.puerta_mem = puerta_mem
+        return m, af
+
+    def test_si_paso_de_largo_la_puerta_retrocede_y_la_vuelve_a_mirar(self):
+        m, af = self._afuera_en_tramo((2.3, 0.4, 0.0), (2.0, 0.0))
+        estados = []
+        for _ in range(600):
+            af.paso()
+            if not estados or estados[-1] != af.estado:
+                estados.append(af.estado)
+            if af.estado == "MIRAR":
+                break
+            m.avanzar()
+        self.assertEqual(estados, ["REUBICAR", "MIRAR"])
+        self.assertLess(m.real[0], 1.4)                      # retrocedio mas de 0.9 m
+        self.assertEqual(af.reintentos, 1)
+
+    def test_si_cruza_la_puerta_dentro_de_la_holgura_no_retrocede(self):
+        m, af = self._afuera_en_tramo((2.1, 0.08, 0.0), (2.0, 0.0))
+        af.paso()
+        self.assertEqual(af.estado, "AVANZAR")
+        self.assertTrue(af._puerta_ok)
+
+    def test_reintentos_limitados(self):
+        m, af = self._afuera_en_tramo((2.3, 0.4, 0.0), (2.0, 0.0), reintentos=0)
+        af.paso()
+        self.assertEqual(af.estado, "AVANZAR")               # sin reintentos disponibles: sigue
 
     def test_compensa_el_desvio_calibrado(self):
         """El robot se va 4 cm/m a la izquierda sin que la odometria lo vea; con el desvio calibrado

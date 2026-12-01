@@ -29,8 +29,14 @@ cuadro y la orientacion medida es ruidosa; de mas lejos tambien). Lateral: a cua
 que cruza, si la vio; si no, usa el largo fijo. Ancla las esquinas a las puertas en vez de a la
 odometria (ej. "0.45,,0.6": gira 0.45 m pasando P1, tramo 2 por largo fijo, entra 0.6 m pasando P3).
 El ancla no se aleja mas de --ancla-max del largo fijo (una puerta mal vista no lo manda lejos).
-Afuera: IR frontal apagado (el sol lo satura), TF-Luna fijo al frente, sin esquivar (obstaculos fijos
-fuera de la ruta). Signos: derecha = giro negativo en el marco robot.
+Obstaculos y puertas (1 dic, tarde): IR apagado (el sol lo satura). Tres capas, de la mas fina a la ultima:
+  1. EN MARCHA la camara sigue viendo conos: con los dos conos de una puerta se centra en ella; con un
+     cono a menos de --holgura de la trayectoria corre la recta para separarse (ajusta, no esquiva).
+  2. REUBICAR: si la puerta del tramo ya se vio y el robot va a pasar fuera de ella (o ya paso de largo),
+     para, RETROCEDE hasta tener la puerta a ~1.1 m, la vuelve a mirar y reintenta (max --reintentos).
+  3. OBSTACULO: el TF-Luna al frente a menos de --paro-m para el robot. Un cono: retrocede y se separa;
+     una pared cerca del final del tramo: da el tramo por terminado; si no se va, espera quieto.
+Signos: derecha = giro negativo en el marco robot.
 """
 import math
 import time
@@ -40,7 +46,7 @@ import odometria as O
 from cruzar_puertas import puertas_en
 from odometria import a_global, envolver
 
-ESTADOS = ("ESPERA", "INICIO", "AVANZAR", "MIRAR", "GIRO", "VERIFICAR", "BARRIDO", "ADENTRO")
+ESTADOS = ("ESPERA", "INICIO", "AVANZAR", "MIRAR", "GIRO", "VERIFICAR", "BARRIDO", "REUBICAR", "OBSTACULO", "ADENTRO")
 
 
 def ruta(tramos=(3.5, 6.3, 2.0), giros=(-90.0, 90.0), puertas=("P1", "P2", "P3")):
@@ -83,6 +89,17 @@ class Afuera:
         self._ancla_pendiente = None
         self._t_vis = 0.0
         self._armado_antes = False
+        self.puerta_mem = None               # centro (odom) de la puerta del tramo, si se vio
+        self._puerta_ok = False              # el robot ya cruzo esa puerta dentro de la holgura
+        self.reintentos = 0                  # retrocesos por puerta fallada en este tramo
+        self.obst_n = 0                      # paros por obstaculo en este tramo
+        self.ajustado = 0.0                  # lo que la recta se corrio en marcha en este tramo, m (valor absoluto)
+        self._tf_n = 0
+        self._par = None
+        self._t_marcha = 0.0
+        self._t_ajuste = 0.0
+        self._p0 = (0.0, 0.0)
+        self._retro_m = 0.0
         cal = O.cargar_calibracion(a.piso) or {}
         v_cal = cal.get("v_avance_m_s")
         if getattr(self.a, "vel", None) is None:           # sin --vel: la velocidad con que se calibro el piso
@@ -143,8 +160,10 @@ class Afuera:
             self.largo = p["m"]
             self.seg_fin = min(self.a.segmento, self.largo)
             self.atasco = (time.monotonic(), self.odom.recorrido)
+            self.puerta_mem, self._puerta_ok, self.reintentos, self.obst_n, self.ajustado, self._par = None, False, 0, 0, 0.0, None
             if self._ancla_pendiente is not None:
                 centro, self._ancla_pendiente = self._ancla_pendiente, None
+                self.puerta_mem = centro
                 self._anclar(centro, "puerta")
             return self.cambiar("AVANZAR", "tramo %d: %.2f m (cruza %s) %s" % (p["n"], p["m"], p["puerta"], motivo))
         if p["tipo"] == "giro":
@@ -242,13 +261,15 @@ class Afuera:
                 return self._aplicar(pose, centro, None, cerca[0]["dist"], "cono %s" % ("izquierdo" if lat > 0 else "derecho"))
         return False
 
-    def _aplicar(self, pose, centro, delta, dist, que):
+    def _aplicar(self, pose, centro, delta, dist, que, peso=None):
         lat = saturar(self.lateral(centro), self.a.lateral_max)
-        peso = (1.0 if dist < 2.5 else 0.6) if que == "puerta" else 0.5
+        if peso is None:
+            peso = (1.0 if dist < 2.5 else 0.6) if que == "puerta" else 0.5
         c, s = self._dir()
         self.Q = (self.Q[0] - s * peso * lat, self.Q[1] + c * peso * lat)
         d_rumbo = 0.0
-        if delta is not None and (not 1.0 <= dist <= 3.0 or abs(delta) > math.radians(12)):
+        tope = 25 if self.reintentos > 0 else 12              # tras retroceder el rumbo puede estar mas torcido
+        if delta is not None and (not 1.0 <= dist <= 3.0 or abs(delta) > math.radians(tope)):
             delta = None                                   # de muy cerca o muy lejos la normal es ruidosa
         if delta is not None:                              # dos conos con 4 % de error: varios grados de ruido
             d_rumbo = (0.3 if dist < 2.0 else 0.15) * delta
@@ -259,6 +280,8 @@ class Afuera:
             punto = (centro[0] - a * c2, centro[1] - a * s2)
             self.Q = (self.Q[0] + peso * (punto[0] - self.Q[0]), self.Q[1] + peso * (punto[1] - self.Q[1]))
         self.correcciones.append({"que": que, "lateral": lat, "rumbo": d_rumbo, "dist": dist, "paso": self.i})
+        if que == "puerta" and self._tramo() is not None:
+            self.puerta_mem = centro
         self._anclar(centro, que)
         texto = "%s a %.2f m: recta %+.2f m de lado%s" % (que, dist, peso * lat,
                                                           (", rumbo %+.1f grados" % math.degrees(d_rumbo)) if delta is not None else "")
@@ -332,7 +355,8 @@ class Afuera:
         self.cmd = (0.0, 0.0, 0.0)
         if armado:
             f = {"INICIO": self._inicio, "AVANZAR": self._avanzar, "MIRAR": self._estado_mirar, "GIRO": self._giro,
-                 "VERIFICAR": self._verificar, "BARRIDO": self._barrido}.get(self.estado)
+                 "VERIFICAR": self._verificar, "BARRIDO": self._barrido, "REUBICAR": self._reubicar,
+                 "OBSTACULO": self._obstaculo}.get(self.estado)
             if f:
                 f(ahora, pose)
         self.cmd = presupuesto(*self.cmd)
@@ -357,6 +381,12 @@ class Afuera:
                 return self._siguiente(pose, "")
             self._mirar_desde(pose, [0.0])
             return self.cambiar("MIRAR", "%.1f / %.1f m" % (a, self.largo))
+        if not self.a.sin_obstaculos:
+            if self._vigilar_tf(pose):
+                return
+            if self._vigilar_puerta(ahora, pose, a):
+                return
+            self._ver_en_marcha(ahora, pose)
         c, s = self._dir()
         lat = self.lateral_robot(pose)
         objetivo = (pose[0] + c * self.a.adelanto - s * (-lat), pose[1] + s * self.a.adelanto + c * (-lat))
@@ -376,6 +406,172 @@ class Afuera:
             self.cmd = (min(0.38, 1.5 * self.a.vel), 0.0, self.cmd[2])
             if ahora - t0 > self.a.atasco_s + 1.5:
                 self.atasco = (ahora, self.odom.recorrido)
+
+    # ------------------------------------------------------------ obstaculos y puertas en marcha
+    def _desplazar(self, delta, que):
+        """Corre la recta para que pase por donde esta el robot (con el desvio calibrado) mas delta a la
+        izquierda. Es un objetivo absoluto: repetirlo con el mismo cuadro no acumula."""
+        pose = self.odom.pose_odom()
+        c, s = self._dir()
+        d = self.lateral_robot(pose) + delta
+        self.Q = (self.Q[0] - s * d, self.Q[1] + c * d)
+        self.ajustado += abs(d)
+
+    def _ver_en_marcha(self, ahora, pose):
+        """La camara sigue mirando mientras avanza. Dos conos de una puerta delante -> se centra entre ellos;
+        un cono a menos de --holgura de la trayectoria -> la recta se corre para separarse."""
+        if self.vision is None:
+            return
+        r = self.vision.resultado
+        if r["t"] <= self._t_marcha or ahora - r["t"] > 0.5:
+            return
+        self._t_marcha = r["t"]
+        if ahora - self._t_ajuste < 0.4 or self.ajustado > self.a.ajuste_max:
+            return
+        cono = [k for k in r["conos"] if "xr" in k and 0.15 < k["xr"] < self.a.vista_marcha]
+        izq = [k for k in cono if k["yr"] > 0]
+        der = [k for k in cono if k["yr"] <= 0]
+        delta, que = None, ""
+        if izq and der:
+            i, d = min(izq, key=lambda k: k["dist"]), min(der, key=lambda k: k["dist"])
+            sep = i["yr"] - d["yr"]
+            if abs(sep - config.CONO_SEPARACION_M) <= config.CONO_SEPARACION_TOL_M and abs(i["xr"] - d["xr"]) < 0.5:
+                medio = (i["yr"] + d["yr"]) / 2
+                self._par = (ahora, medio, min(i["xr"], d["xr"]))
+                if abs(medio) > 0.05 and min(i["xr"], d["xr"]) > 0.5:     # mas cerca los conos se cortan en el cuadro
+                    centro = a_global(pose, ((i["xr"] + d["xr"]) / 2, medio))
+                    if abs(self.lateral(centro)) > 0.05:
+                        self._t_ajuste = ahora
+                        self._aplicar(pose, centro, None, (i["dist"] + d["dist"]) / 2, "puerta", peso=0.7)
+                    return
+        if delta is None:                                   # un cono que roza la trayectoria
+            amenazas = [(k["yr"], k) for k in cono if abs(k["yr"]) < self.a.holgura and not self._es_de_la_puerta(pose, k)]
+            if amenazas:
+                yr, k = min(amenazas, key=lambda t: t[1]["dist"])
+                delta = -(self.a.holgura - abs(yr)) * (1 if yr > 0 else -1)
+                que = "cono a %.2f m de la trayectoria (%.2f al frente)" % (yr, k["xr"])
+        if delta is None:
+            return
+        delta = saturar(delta, 0.2)
+        self._t_ajuste = ahora
+        self._desplazar(delta, que)
+        self.reg.evento("AFUERA ajuste en marcha: %s, recta %+.2f m" % (que, delta))
+        if self.verboso:
+            print("  ajuste: %s, recta %+.2f m" % (que, delta), flush=True)
+
+    def _es_de_la_puerta(self, pose, k):
+        """El cono (marco robot) cae donde deberia estar uno de los dos de la puerta del tramo: no es un obstaculo
+        sino parte del paso (ahi manda la puerta, no alejarse del cono)."""
+        if self.puerta_mem is None:
+            return False
+        c, s = self._dir()
+        medio = config.CONO_SEPARACION_M / 2
+        pos = a_global(pose, (k["xr"], k["yr"]))
+        return any(math.dist(pos, (self.puerta_mem[0] + sg * medio * -s, self.puerta_mem[1] + sg * medio * c)) < 0.3 for sg in (1, -1))
+
+    def _vigilar_puerta(self, ahora, pose, a):
+        """Si la puerta del tramo se vio y el robot va a pasar fuera de ella, o ya paso de largo: REUBICAR.
+        Cerca de la puerta manda la camara (los dos conos a la vista dan el descentrado de verdad); la
+        odometria sola solo decide cuando ya paso la puerta y quedo claramente fuera."""
+        if self.puerta_mem is None or self._puerta_ok:
+            return False
+        falta = self.avance(self.puerta_mem) - a
+        des_odo = self.lateral_robot(pose) - self.lateral(self.puerta_mem)
+        par = self._par if self._par and ahora - self._par[0] < 0.6 else None
+        des, fuente = (-par[1], "camara") if par else (des_odo, "odometria")
+        if falta <= 0.0 and abs(des) <= self.a.holgura_puerta:
+            self._puerta_ok = True
+            self.reg.evento("AFUERA puerta del tramo cruzada, %+.2f m del centro (%s)" % (des, fuente))
+            return False
+        cerca = par is not None and par[2] < self.a.puerta_cerca + 0.5
+        paso = falta < -0.1 and abs(des_odo) > self.a.holgura_puerta + 0.1
+        if not ((cerca and abs(des) > self.a.holgura_puerta) or paso):
+            return False
+        if self.reintentos >= self.a.reintentos:
+            if falta <= 0.0:
+                self._puerta_ok = True
+            return False
+        self.reintentos += 1
+        self._p0 = pose[:2]
+        self._retro_m = min(max(0.4, 1.1 - falta), 1.3, max(0.0, a + 0.3))
+        self._par = None
+        self.reg.evento("AFUERA puerta %s: %.2f m de lado (%s), a %.2f m de ella: retrocedo %.2f m (intento %d)" % (
+            self._tramo()["puerta"], des, fuente, falta, self._retro_m, self.reintentos))
+        self.cambiar("REUBICAR", "fuera de la puerta %+.2f m: retrocedo %.2f m" % (des, self._retro_m))
+        return True
+
+    def _reubicar(self, ahora, pose):
+        """Marcha atras en linea recta, la recta ya pasa por la puerta; luego mira otra vez y reintenta."""
+        hecho = math.dist(pose[:2], self._p0)
+        if hecho < self._retro_m - self.sobrepaso_m and ahora - self.t_estado < 8.0:
+            self.cmd = (-max(0.2, config.V_RUEDA_MIN + 0.05), 0.0, 0.0)
+            self.nota = "retrocede %.2f / %.2f m" % (hecho, self._retro_m)
+            return
+        self.seg_fin = max(0.0, self.avance(pose))
+        self._inicio_mirando = False
+        self._mirar_desde(pose, [0.0])
+        self._puerta_ok = False
+        self.cambiar("MIRAR", "reubicado: miro la puerta otra vez")
+
+    def _vigilar_tf(self, pose):
+        """TF-Luna al frente: algo a menos de --paro-m. True si paso a OBSTACULO."""
+        tf = self.perc.tf_frontal() if hasattr(self.perc, "tf_frontal") else None
+        self._tf_n = self._tf_n + 1 if (tf is not None and tf < self.a.paro_m) else 0
+        if self._tf_n < 3:
+            return False
+        self._tf_n = 0
+        self.obst_n += 1
+        self.sub, self.t_sub = "parar", time.monotonic()
+        self.reg.evento("AFUERA TF-Luna %.2f m al frente: paro (tramo %d, vez %d)" % (tf, self._tramo()["n"], self.obst_n))
+        self.cambiar("OBSTACULO", "TF-Luna a %.2f m" % tf)
+        return True
+
+    def _obstaculo(self, ahora, pose):
+        """Para; si no se va: cono -> retrocede y se separa; pared al final del tramo -> da el tramo por
+        terminado; si no -> espera quieto (nunca avanza contra algo a menos de --paro-m)."""
+        tf = self.perc.tf_frontal() if hasattr(self.perc, "tf_frontal") else None
+        libre = tf is None or tf >= self.a.paro_m + 0.08
+        a = self.avance(pose)
+        if self.sub == "parar":
+            if ahora - self.t_sub < 0.5:
+                return
+            if libre:
+                self.atasco = (ahora, self.odom.recorrido)
+                return self.cambiar("AVANZAR", "TF-Luna libre otra vez")
+            falta_tramo = self.largo - a
+            if falta_tramo < self.a.pared_cerca and self._obstaculo_lado(pose) is None:
+                self.seg_fin = self.largo
+                self.reg.evento("AFUERA pared al frente a %.2f m, faltaban %.2f m: tramo terminado" % (tf, falta_tramo))
+                return self._siguiente(pose, "(pared al frente)")
+            lado = self._obstaculo_lado(pose)
+            self._p0 = pose[:2]
+            self._retro_m = 0.35
+            self.sub, self.t_sub = "retro", ahora
+            if lado is None:                                # nada visto: hacia el centro de la puerta, o a la derecha
+                lado = (1 if self.lateral(self.puerta_mem) > 0 else -1) if self.puerta_mem else -1
+            self._lado_obst = lado
+            self.reg.evento("AFUERA obstaculo a %.2f m: retrocedo y me corro %s" % (tf, "a la izquierda" if lado > 0 else "a la derecha"))
+        if self.sub == "retro":
+            if math.dist(pose[:2], self._p0) < self._retro_m - self.sobrepaso_m and ahora - self.t_sub < 4.0:
+                self.cmd = (-max(0.2, config.V_RUEDA_MIN + 0.05), 0.0, 0.0)
+                return
+            self._desplazar(self._lado_obst * self.a.separar, "obstaculo")
+            self.atasco = (ahora, self.odom.recorrido)
+            if self.obst_n > self.a.reintentos + 1 and not libre:
+                self.sub, self.t_sub = "parar", ahora        # sigue ahi: espera quieto
+                self.nota = "obstaculo persistente: espero"
+                return
+            return self.cambiar("AVANZAR", "separado %.2f m hacia %s" % (self.a.separar, "la izquierda" if self._lado_obst > 0 else "la derecha"))
+
+    def _obstaculo_lado(self, pose):
+        """+1 si hay que correrse a la izquierda, -1 a la derecha, None si la camara no ve un cono adelante."""
+        if self.vision is None:
+            return None
+        cono = [k for k in self.vision.resultado["conos"] if "xr" in k and 0.1 < k["xr"] < 1.0 and abs(k["yr"]) < 0.4]
+        if not cono:
+            return None
+        k = min(cono, key=lambda k: k["dist"])
+        return -1 if k["yr"] > 0 else 1
 
     def _estado_mirar(self, ahora, pose):
         r = self._mirar(ahora, pose)
@@ -458,6 +654,17 @@ def opciones(p):
     g.add_argument("--tras-puerta", default="", help="por tramo: termina esto despues del centro de su puerta, m "
                    "(vacio = largo fijo; ej. 0.45,,0.6)")
     g.add_argument("--ancla-max", type=float, default=0.6, help="el ancla no cambia el largo fijo mas que esto, m")
+    g.add_argument("--sin-obstaculos", action="store_true", help="sin TF-Luna, sin ajuste en marcha ni reubicar (como afuera-v1)")
+    g.add_argument("--paro-m", type=float, default=0.30, help="TF-Luna al frente: para si algo esta mas cerca, m [MEDIR el sensor al parachoques]")
+    g.add_argument("--pared-cerca", type=float, default=0.6, help="pared al frente a esto del final del tramo: lo da por terminado, m")
+    g.add_argument("--separar", type=float, default=0.30, help="tras parar por un obstaculo la recta se corre esto de lado, m")
+    g.add_argument("--holgura", type=float, default=0.24, help="un cono mas cerca que esto de la trayectoria: se corre la recta, m "
+                   "(ancho 0.20/2 + cono 0.07 + margen)")
+    g.add_argument("--vista-marcha", type=float, default=1.5, help="en marcha solo usa conos a menos de esto al frente, m")
+    g.add_argument("--ajuste-max", type=float, default=1.0, help="tope de lo que la recta se corre en marcha por tramo, m")
+    g.add_argument("--holgura-puerta", type=float, default=0.17, help="fuera de esto del centro de la puerta no cruza, m")
+    g.add_argument("--puerta-cerca", type=float, default=0.5, help="revisa que va a cruzar la puerta cuando esta a menos de esto, m")
+    g.add_argument("--reintentos", type=int, default=2, help="retrocesos por tramo si se pasa de la puerta")
     g.add_argument("--sin-desvio", action="store_true", help="no compensar el desvio lateral de la calibracion")
 
 

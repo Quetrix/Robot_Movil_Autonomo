@@ -301,10 +301,12 @@ class Percepcion(Enlace):
         self.ultimo_s = None
         self.ir_trasero = False
         self._t_keepalive = 0.0
+        self._t_ultimo_t = 0.0
 
     def trama(self, tipo, v, t_rx):
         if tipo == "T":
             self.ultimo_t = v
+            self._t_ultimo_t = time.monotonic()
             if not v[5] & (P.T_INVALIDA | P.T_SIN_ANGULO):
                 self.falda.agregar_tf(v[2] / 100.0, CAL.tf_mm(v[3]) / 1000.0, t_rx)
         elif tipo == "S":
@@ -312,6 +314,17 @@ class Percepcion(Enlace):
             self.ir_trasero = v[6] == 1
             izq, der = CAL.sharp_mm("izq", v[2], v[4]), CAL.sharp_mm("der", v[3], v[5])
             self.falda.agregar_sharp(izq / 1000.0, der / 1000.0, t_rx)
+
+    def tf_frontal(self, max_edad_s=0.3, max_ang_deg=8.0):
+        """Distancia [m] al frente de la ultima lectura valida del TF-Luna con el servo al frente, o None
+        (sin lectura reciente, invalida o fuera del frente)."""
+        v = self.ultimo_t
+        if v is None or time.monotonic() - self._t_ultimo_t > max_edad_s:
+            return None
+        if v[5] & (P.T_INVALIDA | P.T_SIN_ANGULO) or abs(v[2] / 100.0) > max_ang_deg:
+            return None
+        d = CAL.tf_mm(v[3]) / 1000.0
+        return d if d > 0.02 else None
 
     def barrer(self, amplitud=config.BARRIDO_AMPLITUD_DEG, vel=config.BARRIDO_VEL_DPS):
         return self.enviar("B", amplitud, vel)
