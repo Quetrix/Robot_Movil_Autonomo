@@ -20,7 +20,7 @@ El robot se arma solo al empezar; cada movimiento espera Enter; el boton lo deti
 
 AFUERA (afuera.py, diagrama "Comportamiento Afuera"): 3.5 m -> derecha 90 -> 6.3 m -> izquierda 90
 -> 2.0 m, por odometria con la calibracion del piso, parando cada 1 m a mirar la puerta (o un cono)
-para corregir la recta. Termina en la entrada del laboratorio.
+para corregir la recta. Tras el giro a la izquierda (antes de P3) hace un barrido de ajuste. Termina en la entrada del laboratorio.
 
     python3 robot_total.py afuera                   # espera el boton (o Enter); visor en :8080
     python3 robot_total.py afuera --tramos 3.4,6.3,1.7     # ajustar un largo sin tocar el codigo

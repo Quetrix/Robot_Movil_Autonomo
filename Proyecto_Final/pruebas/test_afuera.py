@@ -274,6 +274,42 @@ class TestAfuera(unittest.TestCase):
         self.assertAlmostEqual(AF.Afuera(Mundo([]), Mundo([]), None, Mundo([]), Mundo([]), args()).a.vel,
                                config.V_CRUCERO_AFUERA)
 
+    # --- barrido de ajuste tras el giro
+    def test_barrido_de_ajuste_recorre_todas_las_vistas_y_corrige(self):
+        m = Mundo([P1, (3.25, -1.2, -math.pi / 2)])
+        a = args(tramos="3.0,2.0", giros="-90", barrido_ajuste="1")
+        af, estados = correr(m, a)
+        self.assertIn("AJUSTE", estados)
+        self.assertNotIn("VERIFICAR", estados)             # el ajuste reemplaza a la verificacion simple
+        self.assertEqual(estados[-1], "ADENTRO")
+        self.assertGreaterEqual(af._ajustadas, 1)          # con la puerta al frente corrige en al menos una vista
+        self.assertLess(m.minimos[1], 0.10)
+
+    def test_barrido_de_ajuste_mira_cinco_vistas_aunque_ya_vio_la_puerta(self):
+        m = Mundo([P1, P2])
+        a = args(tramos="3.0,2.0", giros="-90", barrido_ajuste="1")
+        af = AF.Afuera(m, m, m, m, m, a)
+        af.verboso = False
+        vistas = set()
+        for _ in range(8000):
+            af.paso()
+            if af.estado == "AJUSTE":
+                vistas.add(af.i_vista)
+            if af.estado == "ADENTRO":
+                break
+            m.avanzar()
+        self.assertEqual(vistas, set(range(6)))            # frente, +30, -30, +55, -55, frente
+
+    def test_sin_barrido_de_ajuste_no_entra(self):
+        m = Mundo([P1, P2])
+        af, estados = correr(m, args(tramos="3.0,2.0", giros="-90", barrido_ajuste=""))
+        self.assertNotIn("AJUSTE", estados)
+
+    def test_ajuste_por_defecto_solo_tras_el_giro_2(self):
+        pasos = AF.ruta((3.5, 6.3, 1.7), (-90.0, 90.0), ajuste=[2])
+        self.assertEqual([p.get("ajuste") for p in pasos if p["tipo"] == "giro"], [False, True])
+        self.assertEqual(args().barrido_ajuste, [2])
+
     # --- obstaculos y puertas falladas
     def test_cono_en_la_recta_no_choca(self):
         m = Mundo([], escala=0.02)
