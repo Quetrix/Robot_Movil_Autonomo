@@ -23,16 +23,16 @@ AFUERA (afuera.py, diagrama "Comportamiento Afuera"): 3.5 m -> derecha 90 -> 6.3
 para corregir la recta. Termina en la entrada del laboratorio.
 
     python3 robot_total.py afuera                   # espera el boton (o Enter); visor en :8080
-    python3 robot_total.py afuera --tramos 3.4,6.3,2.0     # ajustar un largo sin tocar el codigo
+    python3 robot_total.py afuera --tramos 3.4,6.3,1.7     # ajustar un largo sin tocar el codigo
     python3 robot_total.py afuera --sin-camara      # solo odometria
     python3 robot_total.py afuera --sim             # simulado (croquis del enunciado, no a escala)
 
-ADENTRO (adentro.py, sobre explorar_aula.py): al terminar Afuera gira 45 a la izquierda y busca P4,
+ADENTRO (adentro.py, sobre explorar_aula.py): al terminar Afuera gira 60 a la izquierda y busca P4,
 luego P5, luego el ArUco; para cuando el TF-Luna mide < 0.30 m. Esquiva obstaculos como explorar_aula.py.
 El croquis (mapa.py) anclado en P3 dice hacia donde mirar primero; el ArUco ayuda a ubicar P5.
 
     python3 robot_total.py total                    # LA PRUEBA: afuera y adentro seguidos
-    python3 robot_total.py adentro                  # solo adentro: robot ~0.7 m pasando P3, mirando hacia adentro
+    python3 robot_total.py adentro                  # solo adentro: robot ~0.4 m pasando P3, mirando hacia adentro
     python3 robot_total.py adentro --sin-mapa       # explorar_aula.py puro + ArUco
     python3 robot_total.py adentro -h               # todas las opciones de adentro
     python3 robot_total.py total --sim              # todo simulado
@@ -129,7 +129,7 @@ def cmd_calibrar(a):
     return cal
 
 
-TRAMOS_SIM = "3.1,6.7,2.0"   # en el croquis de sim.py (mapa.py, no a escala) la puerta P2 queda a 3.1 m del inicio
+TRAMOS_SIM = "3.1,6.7,1.7"   # en el croquis de sim.py (mapa.py, no a escala) la puerta P2 queda a 3.1 m del inicio
 
 
 def construir(a, reg, pose_sim=None):
@@ -265,7 +265,7 @@ def resumen_sim(mundo, t_ini, dibujo):
 
 def cmd_afuera(a, seguir_adentro=None):
     if a.tramos is None:
-        a.tramos = TRAMOS_SIM if a.sim else "3.5,6.3,2.0"
+        a.tramos = TRAMOS_SIM if a.sim else "3.5,6.3,1.7"
     AF.preparar_args(a)
     reg = Registro(activo=not a.sin_registro)
     if reg.carpeta:
@@ -365,13 +365,13 @@ def main(lista=None):
     c.add_argument("--sim", action="store_true", help="simulado, con respuestas automaticas")
     c.add_argument("--error-sim", type=float, default=0.05, help="error de escala de la odometria en el simulador")
     c.add_argument("--sin-registro", action="store_true")
-    sub.add_parser("adentro", add_help=False, help="aula F3-03: giro 45 izq, P4, P5 y ArUco (opciones: adentro -h)")
+    sub.add_parser("adentro", add_help=False, help="aula F3-03: giro 60 izq, P4, P5 y ArUco (opciones: adentro -h)")
     t = sub.add_parser("total", help="la prueba completa: afuera y, al terminar, adentro")
     for f in (sub.add_parser("afuera", help="recorrido de afuera por odometria con correccion por puertas y conos"), t):
         opciones_afuera(f)
     g = t.add_argument_group("adentro (el resto, con sus valores de robot_total.py adentro)")
     g.add_argument("--perfil-adentro", default="adentro", help="perfil de color del aula")
-    g.add_argument("--giro-inicial", type=float, default=45.0, help="giro al entrar, grados (+ izquierda)")
+    g.add_argument("--giro-inicial", type=float, default=60.0, help="giro al entrar, grados (+ izquierda)")
     g.add_argument("--paro-aruco", type=float, default=0.30, help="TF-Luna frente al ArUco: FIN, m")
     g.add_argument("--sin-mapa", action="store_true", help="adentro sin croquis")
     g.add_argument("--sin-barrido-tf", action="store_true", help="adentro con el TF-Luna fijo (servo fallando)")

@@ -76,7 +76,7 @@ class TestAdentro(unittest.TestCase):
     def tearDown(self):
         O.RUTA_CALIBRACION = self._ruta
 
-    def test_giro_inicial_45_izquierda_y_luego_busca(self):
+    def test_giro_inicial_60_izquierda_y_luego_busca(self):
         f, ad = nuevo()
         th0 = f.pose[2]
         for _ in range(200):
@@ -86,8 +86,31 @@ class TestAdentro(unittest.TestCase):
             f.mover()
         self.assertEqual(ad.estado, "BUSCAR")
         girado = math.degrees(envolver(f.pose[2] - th0))
-        self.assertGreater(girado, 30)              # para antes lo que sigue rodando (sobrepaso calibrado, 8 sin calibrar)
-        self.assertLess(girado, 46)
+        self.assertGreater(girado, 45)              # para antes lo que sigue rodando (sobrepaso calibrado, 8 sin calibrar)
+        self.assertLess(girado, 61)
+
+    def test_primera_busqueda_sigue_el_rumbo_del_giro_sin_croquis(self):
+        f, ad = nuevo(pose=(0.0, 0.0, -math.pi / 2))
+        ad.anclar_mapa(f.pose_odom())
+        for _ in range(200):
+            ad.paso()
+            if ad.estado == "BUSCAR":
+                break
+            f.mover()
+        rumbo = ad._rumbo_ini
+        self.assertAlmostEqual(rumbo, envolver(-math.pi / 2 + math.radians(60)), places=6)
+        self.assertAlmostEqual(ad.yaw0, f.pose[2], places=6)          # BUSCAR mira al frente: no se va hacia el croquis
+        ad.pose_prueba = f.pose_odom()
+        ad._a_avanzar_b("nada en el barrido", f.pose_odom())
+        self.assertEqual(ad.estado, "AVANZAR_B")
+        self.assertAlmostEqual(ad._yaw_av, rumbo, places=6)           # avanza por el mismo rumbo de 60
+        self.assertTrue(ad.inicial)
+
+    def test_primera_busqueda_termina_al_ver_un_cono_o_puerta(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0))
+        ad.anclar_mapa(f.pose_odom())
+        ad._a_cono((1.0, 0.0), f.pose_odom(), "(prueba)")
+        self.assertFalse(ad.inicial)
 
     def test_croquis_anclado_en_p3_de_afuera(self):
         p3 = mapa.PUERTAS[2]

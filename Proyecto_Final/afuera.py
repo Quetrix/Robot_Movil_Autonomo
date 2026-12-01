@@ -3,7 +3,7 @@
 Recorrido fijo (siempre el mismo, obstaculos fijos):
     INICIO -> AVANZAR tramo 1 (3.5 m, cruza P1) -> GIRO 90 derecha -> VERIFICAR (P2)
            -> AVANZAR tramo 2 (6.3 m, cruza P2) -> GIRO 90 izquierda -> VERIFICAR (P3)
-           -> AVANZAR tramo 3 (2.0 m, cruza P3) -> ADENTRO (entrada del laboratorio)
+           -> AVANZAR tramo 3 (1.7 m, cruza P3) -> ADENTRO (entrada del laboratorio)
 
 Como avanza cada tramo: es una RECTA en el marco de la odometria (un punto y un rumbo). El robot la
 sigue sin desplazarse de lado (afuera el lateral no arranca: ESTADO.md 30 nov), apuntando a un punto
@@ -49,7 +49,7 @@ from odometria import a_global, envolver
 ESTADOS = ("ESPERA", "INICIO", "AVANZAR", "MIRAR", "GIRO", "VERIFICAR", "BARRIDO", "REUBICAR", "OBSTACULO", "ADENTRO")
 
 
-def ruta(tramos=(3.5, 6.3, 2.0), giros=(-90.0, 90.0), puertas=("P1", "P2", "P3")):
+def ruta(tramos=(3.5, 6.3, 1.7), giros=(-90.0, 90.0), puertas=("P1", "P2", "P3")):
     """Lista de pasos: tramo, giro, verificar, tramo, ... La puerta de cada tramo es la que cruza."""
     pasos = []
     for k, m in enumerate(tramos):
@@ -634,7 +634,7 @@ def presupuesto(vx, vy, wz):
 
 def opciones(p):
     g = p.add_argument_group("afuera")
-    g.add_argument("--tramos", default="3.5,6.3,2.0", help="largo de cada tramo, m (3.5,6.3,2.0; en --sim 3.1,6.7,2.0)")
+    g.add_argument("--tramos", default="3.5,6.3,1.7", help="largo de cada tramo, m (3.5,6.3,1.7: el 3 para 0.3 m antes que el 2.0 anterior; en --sim 3.1,6.7,1.7)")
     g.add_argument("--giros", default="-90,90", help="giro entre tramos, grados (- = derecha): -90,90")
     g.add_argument("--piso", default="afuera", help="calibracion de odometria a usar (afuera)")
     g.add_argument("--segmento", type=float, default=1.0, help="se detiene a mirar cada tantos m (1.0)")

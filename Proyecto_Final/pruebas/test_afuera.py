@@ -168,7 +168,7 @@ class TestAfuera(unittest.TestCase):
     def test_ruta_del_diagrama(self):
         pasos = AF.ruta()
         self.assertEqual([p["tipo"] for p in pasos], ["tramo", "giro", "verificar", "tramo", "giro", "verificar", "tramo"])
-        self.assertEqual([p["m"] for p in pasos if p["tipo"] == "tramo"], [3.5, 6.3, 2.0])
+        self.assertEqual([p["m"] for p in pasos if p["tipo"] == "tramo"], [3.5, 6.3, 1.7])
         self.assertEqual([p["grados"] for p in pasos if p["tipo"] == "giro"], [-90.0, 90.0])   # derecha, izquierda
 
     def test_recorre_los_estados_y_termina(self):

@@ -6,8 +6,12 @@ Objetivo: cruzar P4, luego P5, y llegar al ArUco del Fin; para cuando el TF-Luna
 Es explorar_aula.py (diagrama "Busqueda y navegacion hacia un objetivo": BUSCAR, BARRIDO, ACERCARSE,
 ATRAVESAR, AVANZAR, AVANZAR_B, EVITAR, ESCAPAR) SIN CAMBIAR SU LOGICA, con estos agregados:
 
-  GIRO_INICIAL  al empezar (justo despues de P3) gira --giro-inicial grados a la IZQUIERDA (45) por
+  GIRO_INICIAL  al empezar (justo despues de P3) gira --giro-inicial grados a la IZQUIERDA (60) por
                 odometria, con el L y el sobrepaso calibrados, y recien ahi empieza a buscar.
+  PRIMERA BUSQUEDA  hasta ver el primer cono o puerta: busca (BUSCAR y BARRIDO) alrededor de ese rumbo de
+                60 y, si no ve nada, AVANZA --d-explorar (1 m) POR ESE MISMO RUMBO y vuelve a buscar; no
+                hace media vuelta ni va hacia el croquis (solo se desvia si el camino esta tapado).
+                Despues del primer cono o puerta, sigue la logica normal con el croquis (abajo).
   OBJETIVOS     P4 -> P5 -> ArUco. Cuenta las puertas cruzadas desde P3.
   MAPA          (odometria; --sin-mapa lo apaga) el croquis (mapa.py, ESTIMADO, no a escala) se ancla en
                 P3: la puerta que Afuera vio al final, o --entrada m detras del robot si no la vio. Da
@@ -58,6 +62,8 @@ class Adentro(EA.Explorador):
         self._psi_giro = None
         self.fin = None                    # motivo del FIN
         self.descartes = 0
+        self.inicial = True                # primera busqueda: sin croquis, por el rumbo del giro inicial
+        self._rumbo_ini = None
         cal = O.cargar_calibracion(getattr(args, "piso_adentro", "aula")) or O.cargar_calibracion("afuera") or {}
         self.sobrepaso_rad = math.radians(cal.get("sobrepaso_giro_grados", 8.0))
 
@@ -162,6 +168,8 @@ class Adentro(EA.Explorador):
         if self.k >= 2 and self.marcador is not None and time.monotonic() - self.marcador["t"] < 1.0:
             return self._a_ir_aruco(pose, motivo)
         super()._a_buscar(motivo, pose)
+        if self.inicial:
+            return
         e = self._esperado_obj()
         if e is not None and math.dist(e, pose[:2]) > 0.4:
             rumbo = math.atan2(e[1] - pose[1], e[0] - pose[0])
@@ -171,7 +179,17 @@ class Adentro(EA.Explorador):
                 self.nota = "mirando hacia %s del croquis (%+.0f grados)" % (self._objetivo(), math.degrees(rel))
 
     def _a_avanzar_b(self, motivo, pose):
-        """Barrido sin nada: hacia el objetivo del croquis si esa direccion esta libre; si no, como siempre."""
+        """Barrido sin nada. Primera busqueda: avanza por el rumbo del giro inicial si esta libre. Despues:
+        hacia el objetivo del croquis si esa direccion esta libre; si no, como siempre."""
+        if self.inicial and self._rumbo_ini is not None:
+            rel = envolver(self._rumbo_ini - pose[2])
+            cerca = [libre for r, libre in self._libres.items() if abs(envolver(r - self._rumbo_ini)) < math.radians(20)]
+            libre = min(cerca) if cerca else self._libre(pose, rel)
+            if libre >= self.a.d_libre_explorar:
+                self.exploraciones += 1
+                self._yaw_av, self._r0, self._t_av = self._rumbo_ini, self.odom.recorrido, None
+                return self.cambiar("AVANZAR_B", "%s; sigo por el rumbo del giro inicial (%.2f m libres)" % (
+                    motivo, min(libre, 9.99)))
         e = self._esperado_obj()
         media_vuelta = (self.exploraciones + 1) % self.a.giro_cada == 0
         if e is not None and not media_vuelta and math.dist(e, pose[:2]) > 0.6:
@@ -185,6 +203,14 @@ class Adentro(EA.Explorador):
                 return self.cambiar("AVANZAR_B", "%s; hacia %s del croquis (%.1f m, %.2f m libres)" % (
                     motivo, self._objetivo(), math.dist(e, pose[:2]), min(libre, 9.99)))
         return super()._a_avanzar_b(motivo, pose)
+
+    def _a_puerta(self, puerta, pose, motivo):
+        self.inicial = False
+        return super()._a_puerta(puerta, pose, motivo)
+
+    def _a_cono(self, c, pose, motivo):
+        self.inicial = False
+        return super()._a_cono(c, pose, motivo)
 
     def _puerta_cruzada(self, pose):
         n = len(self.cruzadas) - self._n0
@@ -224,6 +250,7 @@ class Adentro(EA.Explorador):
             self._psi_giro = envolver(pose[2] + math.radians(self.a.giro_inicial))
         err = envolver(self._psi_giro - pose[2])
         if abs(err) <= max(math.radians(3), self.sobrepaso_rad) or ahora - self.t_estado > 5.0:
+            self._rumbo_ini = self._psi_giro
             self.reg.evento("ADENTRO giro inicial hecho (faltaban %+.1f grados al parar)" % math.degrees(err))
             return self._a_buscar("(giro inicial %+.0f)" % self.a.giro_inicial, pose)
         self.cmd = (0.0, 0.0, math.copysign(self.a.w_inicial, err))
@@ -316,10 +343,10 @@ def opciones(p):
     EA.opciones(p)
     p.set_defaults(perfil="adentro")
     g = p.add_argument_group("adentro")
-    g.add_argument("--giro-inicial", type=float, default=45.0, help="giro al empezar, grados (+ = izquierda): 45")
+    g.add_argument("--giro-inicial", type=float, default=60.0, help="giro al empezar, grados (+ = izquierda): 60")
     g.add_argument("--w-inicial", type=float, default=2.0, help="velocidad del giro inicial, rad/s (la de la calibracion)")
     g.add_argument("--piso-adentro", default="aula", help="calibracion de odometria del aula (si no hay, la de afuera)")
-    g.add_argument("--entrada", type=float, default=0.7, help="sin P3 vista por Afuera: el robot empieza esto pasando P3, m (ESTIMADO)")
+    g.add_argument("--entrada", type=float, default=0.4, help="sin P3 vista por Afuera: el robot empieza esto pasando P3, m (ESTIMADO)")
     g.add_argument("--radio-mapa", type=float, default=2.0, help="puerta o cono a mas de esto de lo esperado y mas cerca de otra: no, m")
     g.add_argument("--sin-mapa", action="store_true", help="sin croquis: explorar_aula.py puro (cuenta puertas y busca el ArUco)")
     g.add_argument("--paro-aruco", type=float, default=0.30, help="TF-Luna a menos de esto frente al ArUco: FIN, m")
