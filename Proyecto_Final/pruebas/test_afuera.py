@@ -308,7 +308,8 @@ class TestAfuera(unittest.TestCase):
     def test_ajuste_por_defecto_solo_tras_el_giro_2(self):
         pasos = AF.ruta((3.5, 6.3, 1.7), (-90.0, 90.0), ajuste=[2])
         self.assertEqual([p.get("ajuste") for p in pasos if p["tipo"] == "giro"], [False, True])
-        self.assertEqual(args().barrido_ajuste, [2])
+        self.assertEqual(args().barrido_ajuste, [])           # apagado el 1 dic: no servia
+        self.assertEqual(args().sin_barrido_giro, [2])
 
     # --- obstaculos y puertas falladas
     def test_cono_en_la_recta_no_choca(self):

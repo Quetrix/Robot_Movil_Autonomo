@@ -81,16 +81,16 @@ class TestAdentro(unittest.TestCase):
         th0 = f.pose[2]
         for _ in range(200):
             ad.paso()
-            if ad.estado == "BUSCAR":
+            if ad.estado == "AVANZAR_B":
                 break
             f.mover()
-        self.assertEqual(ad.estado, "BUSCAR")
+        self.assertEqual(ad.estado, "AVANZAR_B")           # al terminar el giro avanza un poco antes de mirar
         girado = math.degrees(envolver(f.pose[2] - th0))
         self.assertGreater(girado, 45)              # para antes lo que sigue rodando (sobrepaso calibrado, 8 sin calibrar)
         self.assertLess(girado, 61)
 
     def test_primera_busqueda_sigue_el_rumbo_del_giro_sin_croquis(self):
-        f, ad = nuevo(pose=(0.0, 0.0, -math.pi / 2))
+        f, ad = nuevo(pose=(0.0, 0.0, -math.pi / 2), avance_inicial=0)
         ad.anclar_mapa(f.pose_odom())
         for _ in range(200):
             ad.paso()
@@ -111,6 +111,26 @@ class TestAdentro(unittest.TestCase):
         ad.anclar_mapa(f.pose_odom())
         ad._a_cono((1.0, 0.0), f.pose_odom(), "(prueba)")
         self.assertFalse(ad.inicial)
+
+    def test_tras_el_giro_avanza_poco_mira_al_frente_y_si_nada_avanza_otra_vez_sin_barrer(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, mirar_s=0.1, asentar_s=0.0, avance_inicial=0.4)
+        ad.paso()
+        estados = []
+        for _ in range(4000):
+            f.resultado = {"t": time.monotonic(), "aruco": None, "conos": []}
+            ad.paso()
+            f.mover()
+            time.sleep(0.005)
+            if not estados or estados[-1] != ad.estado:
+                estados.append(ad.estado)
+            if ad.k > 0 or len(estados) > 14 or ad._ini_n >= 3:
+                break
+            if f.pose[0] > 3.0:
+                break
+        self.assertEqual(estados[:2], ["GIRO_INICIAL", "AVANZAR_B"])
+        self.assertNotIn("BARRIDO", estados)                # nunca barre a los lados en la primera busqueda
+        self.assertGreaterEqual(ad._ini_n, 2)               # avanzo, miro, avanzo otra vez
+        self.assertAlmostEqual(f.pose[2], ad._rumbo_ini, delta=0.3)
 
     def _barrido_con_cono(self, **kw):
         f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, mirar_s=5.0, **kw)

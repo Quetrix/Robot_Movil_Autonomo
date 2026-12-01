@@ -17,7 +17,8 @@ de la recta 0.6 m adelante. Cada --segmento (1 m) se detiene, MIRA quieto y corr
   asi no lo confunden los conos de la puerta siguiente que asoman detras.
 Tras cada GIRO (por odometria, con el L calibrado de ese lado) VERIFICA quieto la puerta del tramo
 siguiente; si no ve nada hace un BARRIDO visual quieto (+-30, +-55 grados) y vuelve al rumbo.
-Tras el giro 2 (el de la izquierda, antes de P3) hace ademas el BARRIDO DE AJUSTE (--barrido-ajuste 2):
+(Apagado el 1 dic, no servia: --barrido-ajuste 2 lo vuelve a prender; por defecto tras el giro 2 solo mira al frente y se
+acomoda con la puerta, sin barrer: --sin-barrido-giro 2.) El BARRIDO DE AJUSTE (--barrido-ajuste 2):
 SIEMPRE recorre todas las vistas (frente, +-30, +-55, frente) y corrige recta y rumbo con cada una.
 
 Usa la calibracion del piso 'afuera' (robot_total.py calibrar): radio de rueda, L por lado, cuanto
@@ -51,14 +52,15 @@ from odometria import a_global, envolver
 ESTADOS = ("ESPERA", "INICIO", "AVANZAR", "MIRAR", "GIRO", "VERIFICAR", "BARRIDO", "AJUSTE", "REUBICAR", "OBSTACULO", "ADENTRO")
 
 
-def ruta(tramos=(3.5, 6.3, 1.7), giros=(-90.0, 90.0), puertas=("P1", "P2", "P3"), ajuste=()):
+def ruta(tramos=(3.5, 6.3, 1.7), giros=(-90.0, 90.0), puertas=("P1", "P2", "P3"), ajuste=(), sin_barrido=()):
     """Lista de pasos: tramo, giro, verificar, tramo, ... La puerta de cada tramo es la que cruza.
-    ajuste: numeros de giro (1, 2) tras los que se hace el BARRIDO DE AJUSTE en vez de solo verificar."""
+    ajuste: numeros de giro (1, 2) tras los que se hace el BARRIDO DE AJUSTE en vez de solo verificar.
+    sin_barrido: giros tras los que verificar NO barre: mira al frente y se acomoda con la puerta si la ve."""
     pasos = []
     for k, m in enumerate(tramos):
         if k > 0:
             pasos.append({"tipo": "giro", "grados": giros[k - 1], "ajuste": k in ajuste})
-            pasos.append({"tipo": "verificar", "puerta": puertas[k], "ajuste": k in ajuste})
+            pasos.append({"tipo": "verificar", "puerta": puertas[k], "ajuste": k in ajuste, "sin_barrido": k in sin_barrido})
         pasos.append({"tipo": "tramo", "m": m, "puerta": puertas[k], "n": k + 1})
     return pasos
 
@@ -73,7 +75,8 @@ class Afuera:
 
     def __init__(self, loco, perc, vision, odom, reg, a, pasos=None):
         self.loco, self.perc, self.vision, self.odom, self.reg, self.a = loco, perc, vision, odom, reg, a
-        self.pasos = pasos or ruta(a.tramos, a.giros, ajuste=getattr(a, "barrido_ajuste", ()))
+        self.pasos = pasos or ruta(a.tramos, a.giros, ajuste=getattr(a, "barrido_ajuste", ()),
+                                      sin_barrido=getattr(a, "sin_barrido_giro", ()))
         self.estado, self.t_estado = "ESPERA", time.monotonic()
         self.cmd = (0.0, 0.0, 0.0)
         self.i = -1                          # paso actual
@@ -179,6 +182,7 @@ class Afuera:
             self._ajustadas = 0
             self._mirar_desde(pose, [0.0] + list(self.a.vistas_ajuste) + [0.0])
             return self.cambiar("AJUSTE", "barrido de ajuste buscando %s (%d vistas)" % (p["puerta"], len(self.vistas)))
+        self._sin_barrido = bool(p.get("sin_barrido"))
         self._mirar_desde(pose, [0.0])
         return self.cambiar("VERIFICAR", "busco %s" % p["puerta"])
 
@@ -611,7 +615,7 @@ class Afuera:
         if r == "listo":
             self._q_verificado = self.Q
             return self._siguiente(pose, "(referencia confirmada)")
-        if self.a.sin_barrido:
+        if self.a.sin_barrido or getattr(self, "_sin_barrido", False):
             return self._siguiente(pose, "(sin referencia: por odometria)")
         self._mirar_desde(pose, list(self.a.barrido) + [0.0])
         self.cambiar("BARRIDO", "no veo %s al frente" % self._puerta_objetivo())
@@ -677,8 +681,10 @@ def opciones(p):
     g.add_argument("--asentar-s", type=float, default=0.3, help="quieto antes de mirar, s")
     g.add_argument("--mirar-s", type=float, default=0.8, help="tiempo mirando en cada parada, s")
     g.add_argument("--barrido", default="30,-30,55,-55", help="vistas del barrido tras un giro, grados")
-    g.add_argument("--barrido-ajuste", default="2", help="tras que giros (1, 2) hace el barrido de AJUSTE antes de seguir recto "
-                   "(2 = tras el giro a la izquierda; vacio = ninguno)")
+    g.add_argument("--barrido-ajuste", default="", help="tras que giros (1, 2) hace el barrido de AJUSTE antes de seguir recto "
+                   "(vacio = ninguno; 2 = tras el giro a la izquierda). Apagado el 1 dic: no servia")
+    g.add_argument("--sin-barrido-giro", default="2", help="tras que giros (1, 2) NO barre al verificar: mira al frente, se acomoda "
+                   "con la puerta si la ve y sigue (2 = el de antes de P3; vacio = barre en los dos)")
     g.add_argument("--vistas-ajuste", default="30,-30,55,-55", help="vistas del barrido de ajuste tras la mirada al frente, grados")
     g.add_argument("--sin-barrido", action="store_true", help="tras un giro, si no ve nada sigue sin barrer")
     g.add_argument("--atasco-s", type=float, default=3.0, help="sin avanzar este tiempo: empujon, s")
@@ -704,6 +710,7 @@ def preparar_args(a):
     a.giros = [float(x) for x in str(a.giros).split(",") if x.strip()]
     a.barrido = [float(x) for x in str(a.barrido).split(",")] if a.barrido else []
     a.barrido_ajuste = [int(x) for x in str(a.barrido_ajuste).split(",") if x.strip()]
+    a.sin_barrido_giro = [int(x) for x in str(a.sin_barrido_giro).split(",") if x.strip()]
     a.vistas_ajuste = [float(x) for x in str(a.vistas_ajuste).split(",") if x.strip()]
     a.tras_puerta = [float(x) if x.strip() else None for x in str(a.tras_puerta).split(",")] if a.tras_puerta else []
     if len(a.giros) != len(a.tramos) - 1:

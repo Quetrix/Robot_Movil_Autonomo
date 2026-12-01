@@ -64,6 +64,7 @@ class Adentro(EA.Explorador):
         self.descartes = 0
         self.inicial = True                # primera busqueda: sin croquis, por el rumbo del giro inicial
         self._rumbo_ini = None
+        self._ini_n = 0                    # avances de la primera busqueda (sin barrer)
         cal = O.cargar_calibracion(getattr(args, "piso_adentro", "aula")) or O.cargar_calibracion("afuera") or {}
         self.sobrepaso_rad = math.radians(cal.get("sobrepaso_giro_grados", 8.0))
 
@@ -187,6 +188,7 @@ class Adentro(EA.Explorador):
             libre = min(cerca) if cerca else self._libre(pose, rel)
             if libre >= self.a.d_libre_explorar:
                 self.exploraciones += 1
+                self._ini_n += 1
                 self._yaw_av, self._r0, self._t_av = self._rumbo_ini, self.odom.recorrido, None
                 return self.cambiar("AVANZAR_B", "%s; sigo por el rumbo del giro inicial (%.2f m libres)" % (
                     motivo, min(libre, 9.99)))
@@ -203,6 +205,19 @@ class Adentro(EA.Explorador):
                 return self.cambiar("AVANZAR_B", "%s; hacia %s del croquis (%.1f m, %.2f m libres)" % (
                     motivo, self._objetivo(), math.dist(e, pose[:2]), min(libre, 9.99)))
         return super()._a_avanzar_b(motivo, pose)
+
+    def _sin_barrer(self):
+        """Primera busqueda: tras el giro de 60 solo avanza y mira al frente (sin barrer a los lados)."""
+        return self.inicial and self._rumbo_ini is not None and 0 < self._ini_n <= self.a.avances_ini
+
+    def _avanzar_b(self, ahora, pose, puertas, hubo):
+        d0 = self.a.d_explorar
+        if self.inicial and self._ini_n == 1 and self.a.avance_inicial > 0:
+            self.a.d_explorar = self.a.avance_inicial          # el primer avance es corto
+        try:
+            return super()._avanzar_b(ahora, pose, puertas, hubo)
+        finally:
+            self.a.d_explorar = d0
 
     def _a_puerta(self, puerta, pose, motivo):
         self.inicial = False
@@ -233,6 +248,12 @@ class Adentro(EA.Explorador):
     def _barrer_desde(self, estado, motivo, yaw0, vistas_deg, alrededor=False, conservar_libres=False):
         """Despues de P5, si al frente no esta el ArUco, avanza hacia el Fin del croquis en vez de barrer
         (el pasillo de P5 al Fin es recto; el barrido igual se hace si esa direccion esta tapada)."""
+        if self._sin_barrer() and estado == "BARRIDO" and "obstaculo" not in motivo:
+            if motivo == "nada al frente":                      # miro al frente y no hay nada: avanzo otro poco
+                self._libres = {}
+                return self._a_avanzar_b("nada al frente: avanzo y miro otra vez", self.odom.pose_odom())
+            # termino de avanzar: mira solo al frente, por el rumbo del giro (sin barrido a los lados)
+            return super()._barrer_desde("BUSCAR", motivo, self._rumbo_ini, [0])
         if estado == "BARRIDO" and motivo == "nada al frente" and self.k >= 2 and self._esperado_obj() is not None:
             self._libres = {}
             pose = self.odom.pose_odom()
@@ -252,6 +273,9 @@ class Adentro(EA.Explorador):
         if abs(err) <= max(math.radians(3), self.sobrepaso_rad) or ahora - self.t_estado > 5.0:
             self._rumbo_ini = self._psi_giro
             self.reg.evento("ADENTRO giro inicial hecho (faltaban %+.1f grados al parar)" % math.degrees(err))
+            if self.a.avance_inicial > 0:
+                self._libres = {}
+                return self._a_avanzar_b("giro inicial %+.0f: avanzo un poco y miro" % self.a.giro_inicial, pose)
             return self._a_buscar("(giro inicial %+.0f)" % self.a.giro_inicial, pose)
         self.cmd = (0.0, 0.0, math.copysign(self.a.w_inicial, err))
         self.nota = "giro inicial: faltan %+.0f grados" % math.degrees(err)
@@ -344,6 +368,10 @@ def opciones(p):
     p.set_defaults(perfil="adentro", cono_rapido=True)
     g = p.add_argument_group("adentro")
     g.add_argument("--giro-inicial", type=float, default=60.0, help="giro al empezar, grados (+ = izquierda): 60")
+    g.add_argument("--avance-inicial", type=float, default=0.5,
+                   help="tras el giro avanza esto (m) por ese rumbo y mira; 0 = busca sin avanzar antes")
+    g.add_argument("--avances-ini", type=int, default=4,
+                   help="primera busqueda: hasta cuantos avances de 1 m + mirada al frente antes de barrer de verdad")
     g.add_argument("--w-inicial", type=float, default=2.0, help="velocidad del giro inicial, rad/s (la de la calibracion)")
     g.add_argument("--piso-adentro", default="aula", help="calibracion de odometria del aula (si no hay, la de afuera)")
     g.add_argument("--entrada", type=float, default=0.4, help="sin P3 vista por Afuera: el robot empieza esto pasando P3, m (ESTIMADO)")
