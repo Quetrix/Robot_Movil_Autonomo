@@ -28,7 +28,7 @@ para corregir la recta. Termina en la entrada del laboratorio.
     python3 robot_total.py afuera --sim             # simulado (croquis del enunciado, no a escala)
 
 ADENTRO (adentro.py, sobre explorar_aula.py): al terminar Afuera gira 45 a la izquierda y busca P4,
-luego P5, luego el ArUco; para cuando el TF-Luna mide < 0.25 m. Esquiva obstaculos como explorar_aula.py.
+luego P5, luego el ArUco; para cuando el TF-Luna mide < 0.30 m. Esquiva obstaculos como explorar_aula.py.
 El croquis (mapa.py) anclado en P3 dice hacia donde mirar primero; el ArUco ayuda a ubicar P5.
 
     python3 robot_total.py total                    # LA PRUEBA: afuera y adentro seguidos
@@ -250,8 +250,7 @@ def correr_adentro(ad_a, odom, falda, loco, perc, vision, reg, srv, corriendo, p
     import adentro as AD
     preparar_adentro(ad_a, odom, loco, perc, vision, reg)
     ad = AD.Adentro(loco, perc, vision, odom, reg, ad_a, falda, p3_odom=p3_odom)
-    print("ADENTRO: giro %+.0f, P4 -> P5 -> ArUco (para con el TF-Luna a %.2f m, velocidad %.2f m/s)." % (
-        ad_a.giro_inicial, ad_a.paro_aruco, ad.a.vel),
+    print("ADENTRO: giro %+.0f, P4 -> P5 -> ArUco (para con el TF-Luna a %.2f m)." % (ad_a.giro_inicial, ad_a.paro_aruco),
           flush=True)
     bucle(ad, odom, reg, srv, corriendo, ad_a.max_s, lambda o: o.estado == "FIN", fila_adentro)
     return ad
@@ -373,8 +372,7 @@ def main(lista=None):
     g = t.add_argument_group("adentro (el resto, con sus valores de robot_total.py adentro)")
     g.add_argument("--perfil-adentro", default="adentro", help="perfil de color del aula")
     g.add_argument("--giro-inicial", type=float, default=45.0, help="giro al entrar, grados (+ izquierda)")
-    g.add_argument("--paro-aruco", type=float, default=0.25, help="TF-Luna frente al ArUco: FIN, m")
-    g.add_argument("--vel-adentro", type=float, default=None, help="velocidad adentro, m/s (por defecto 0.17)")
+    g.add_argument("--paro-aruco", type=float, default=0.30, help="TF-Luna frente al ArUco: FIN, m")
     g.add_argument("--sin-mapa", action="store_true", help="adentro sin croquis")
     g.add_argument("--sin-barrido-tf", action="store_true", help="adentro con el TF-Luna fijo (servo fallando)")
     lista = list(lista) if lista is not None else sys.argv[1:]
@@ -389,7 +387,6 @@ def main(lista=None):
         ad = argumentos_adentro(["--sim"] if a.sim else [])
         ad.perfil, ad.giro_inicial, ad.paro_aruco, ad.sin_mapa = a.perfil_adentro, a.giro_inicial, a.paro_aruco, a.sin_mapa
         ad.sin_barrido, ad.max_s, ad.sin_registro = a.sin_barrido_tf, 0, a.sin_registro
-        ad.vel_adentro = a.vel_adentro
         return cmd_afuera(a, seguir_adentro=ad)
 
 

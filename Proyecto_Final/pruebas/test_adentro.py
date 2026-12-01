@@ -150,7 +150,7 @@ class TestAdentro(unittest.TestCase):
         esperado = (fin[0] + p5.x - F[0], fin[1] + p5.y - F[1])
         self.assertLess(math.dist(ad.esperado["P5"], esperado), 0.1)
 
-    def test_ir_aruco_para_con_el_tf_a_25_cm(self):
+    def test_ir_aruco_para_con_el_tf_a_30_cm(self):
         f, ad = nuevo(pose=(0.0, 0.0, 0.0))
         ad.anclar_mapa(f.pose_odom())
         ad.k = 2
@@ -167,17 +167,10 @@ class TestAdentro(unittest.TestCase):
             f.mover()
         self.assertEqual(ad.estado, "FIN")
         self.assertIn(("F", 0), f.enviados)                         # TF-Luna fijo al frente al acercarse
-        self.assertLess(f.tf, 0.25)
+        self.assertLess(f.tf, 0.30)
         self.assertGreater(f.tf, 0.15)
         ad.paso()
         self.assertEqual(f.cmd, (0.0, 0.0, 0.0))                    # en FIN queda quieto
-
-    def test_velocidades_de_adentro(self):
-        _, ad = nuevo()
-        self.assertEqual((ad.a.vel, ad.a.v_cruce, ad.a.v_explorar, ad.a.v_evitar), (0.17,) * 4)
-        self.assertEqual(ad.a.paro_aruco, 0.25)
-        _, ad = nuevo(vel_adentro=0.22)
-        self.assertEqual((ad.a.vel, ad.a.v_cruce, ad.a.v_explorar, ad.a.v_evitar), (0.22,) * 4)
 
     def test_ir_aruco_sin_tf_para_por_camara(self):
         f, ad = nuevo(pose=(0.0, 0.0, 0.0))
