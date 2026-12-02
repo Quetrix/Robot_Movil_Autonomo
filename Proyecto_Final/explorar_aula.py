@@ -36,7 +36,7 @@ LIDAR: el TF-Luna barre +-BARRIDO_AMPLITUD_DEG (config.py) a BARRIDO_VEL_DPS par
 PERFIL: --perfil (aula_prueba por defecto); si no existe en config_conos.json no arranca.
 SIN VISOR: no abre puertos. Registro en registros/<fecha>/ (eventos.txt, nav.csv, vision.csv, fotos).
 ARRANQUE: BOTON del robot o Enter; otra vez = PARO. Ctrl+C sale.
-No abrir a la vez robot.py, ver_camara.py, cruzar_puertas.py, buscar_conos.py ni diagnostico.py.
+No abrir a la vez robot_total.py, ver_camara.py, cruzar_puertas.py ni diagnostico.py.
 
     python3 explorar_aula.py
     python3 explorar_aula.py --sin-barrido             # TF-Luna fijo (servo fallando)
@@ -61,7 +61,7 @@ import time
 
 import config
 import cruzar_puertas as CP
-import robot
+import enlaces
 from odometria import a_global, a_local, envolver
 from registro import Registro
 
@@ -624,7 +624,7 @@ def main():
     reg = Registro(activo=not args.sin_registro)
     if reg.carpeta:
         reg.evento("Registro en " + reg.carpeta)
-    odom, falda, loco, perc, vision = robot.construir(args, reg)
+    odom, falda, loco, perc, vision = enlaces.construir(args, reg)
     vision.buscar_aruco_siempre = False
     if hasattr(vision, "usar_perfil"):
         if not vision.usar_perfil(args.perfil):
@@ -646,7 +646,7 @@ def main():
         args.perfil, "no" if args.sin_barrido else config.BARRIDO_AMPLITUD_DEG))
     ex = Explorador(loco, perc, vision, odom, reg, args, falda)
     if not args.sim:
-        from buscar_conos import hilo_enter
+        from enlaces import hilo_enter
         threading.Thread(target=hilo_enter, args=(loco,), daemon=True).start()
 
     corriendo = [True]

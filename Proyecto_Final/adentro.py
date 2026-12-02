@@ -106,7 +106,8 @@ class Adentro(EA.Explorador):
         self._obst_n = 0                   # lecturas seguidas con obstaculo (filtro de EVITAR)
         self._lado_desvio = 0              # lado del ultimo desvio (+1 izq): se repite para no zigzaguear
         self._sin_lat_avisado = False
-        cal = O.cargar_calibracion(getattr(args, "piso_adentro", "aula")) or O.cargar_calibracion("afuera") or {}
+        cal = {} if getattr(args, "sim", False) else \
+            (O.cargar_calibracion(getattr(args, "piso_adentro", "aula")) or O.cargar_calibracion("afuera") or {})
         self.sobrepaso_rad = math.radians(cal.get("sobrepaso_giro_grados", 8.0))
 
     # ------------------------------------------------------------ croquis anclado en P3
@@ -199,6 +200,19 @@ class Adentro(EA.Explorador):
             return
         c = a_global(pose, (m["x"], m["y"]))
         ahora = time.monotonic()
+        # confirmacion: --aruco-n detecciones en 1.5 s a menos de 0.4 m entre si (1 dic: un "id 0" falso en
+        # una escalera movio P5 esperada 4.8 m). Lo mismo para mover un marcador ya aceptado mas de 1 m.
+        if self.marcador is None or math.dist(c, self.marcador["c"]) > 1.0:
+            cand = [(t, q) for t, q in getattr(self, "_aruco_cand", []) if ahora - t < 1.5 and math.dist(q, c) < 0.4]
+            cand.append((ahora, c))
+            self._aruco_cand = cand
+            if len(cand) < self.a.aruco_n:
+                return
+            c = (sum(q[0] for _, q in cand) / len(cand), sum(q[1] for _, q in cand) / len(cand))
+            self._aruco_cand = []
+            if self.marcador is not None:
+                self.reg.evento("ADENTRO ArUco reubicado %.2f m (confirmado)" % math.dist(c, self.marcador["c"]))
+                self.marcador = None
         if self.marcador is None:
             self.reg.evento("ADENTRO ArUco id %s visto a %.2f m (objetivo %s)" % (m.get("id"), math.hypot(m["x"], m["y"]),
                                                                                    self._objetivo()))
@@ -277,10 +291,17 @@ class Adentro(EA.Explorador):
         d0 = self.a.d_explorar
         if self.inicial and self._ini_n == 1 and self.a.avance_inicial > 0:
             self.a.d_explorar = self.a.avance_inicial          # el primer avance es corto
+        # el obstaculo al explorar tambien pide --obst-n lecturas seguidas (1 dic, 211159: un punto suelto
+        # justo tras el giro inicial lo mando a ESCAPAR)
+        if not self.a.holonomico:
+            libre = self._libre(pose, 0.0)
+            self._av_obst = getattr(self, "_av_obst", 0) + 1 if libre < self.a.d_obst else 0
+            self._forzar_libre = 0 < self._av_obst < self.a.obst_n and libre >= self.a.d_critico
         try:
             return super()._avanzar_b(ahora, pose, puertas, hubo)
         finally:
             self.a.d_explorar = d0
+            self._forzar_libre = False
 
     def _a_puerta(self, puerta, pose, motivo):
         self.inicial, self._giro_pend = False, None
@@ -294,6 +315,11 @@ class Adentro(EA.Explorador):
         return r
 
     def _libre(self, pose, direccion):
+        if getattr(self, "_forzar_libre", False):           # lectura sin confirmar (ver _avanzar_b)
+            return max(self._libre_real(pose, direccion), self.a.d_obst)
+        return self._libre_real(pose, direccion)
+
+    def _libre_real(self, pose, direccion):
         """Cerca de la puerta objetivo el IR frontal (KY-032) ve los conos de la puerta: no cuenta como
         obstaculo (los conos ya se ignoran en el TF-Luna)."""
         if self.puerta is not None and self.estado in ("ACERCARSE", "ALINEAR", "ATRAVESAR") \
@@ -1106,6 +1132,7 @@ def opciones(p):
     h.add_argument("--visto-s", type=float, default=1.0, help="ACERCARSE: sin ver la puerta este tiempo y a < --d-reubicar: REUBICAR, s")
     h.add_argument("--lat-max-cruce", type=float, default=0.10,
                    help="no cruza con la puerta corrida mas que esto (libres 0.50, robot 0.20: 0.15 es tocar), m")
+    g.add_argument("--aruco-n", type=int, default=3, help="detecciones del ArUco coherentes (1.5 s) para creerle")
     g.add_argument("--aruco-id", type=int, default=-1, help="solo este ID (-1 = cualquiera; el de la prueba es 1)")
 
 

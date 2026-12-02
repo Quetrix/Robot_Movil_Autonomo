@@ -382,6 +382,9 @@ class TestAdentro(unittest.TestCase):
         ad.esperado["P5"] = (ad.esperado["P5"][0] + 2.0, ad.esperado["P5"][1])          # P5 esperada mal
         # el robot (en el origen, mirando -y) ve el marcador donde dice el croquis
         f.resultado = {"t": time.monotonic(), "conos": [], "aruco": {"id": 1, "x": -fin[1], "y": fin[0]}}
+        for _ in range(2):
+            ad._aruco(f.pose_odom())
+        self.assertIsNone(ad.marcador)                        # 2 detecciones: aun no le cree (--aruco-n 3)
         for _ in range(6):
             ad._aruco(f.pose_odom())
         p5, F = mapa.PUERTAS[4], (mapa.FIN[0], 0.0)

@@ -264,13 +264,4 @@ class VisionSim:
 
 
 if __name__ == "__main__":
-    import sys
-    import robot
-    sys.argv = ["robot.py", "--sim", "--max-s", "400"] + sys.argv[1:]
-    t0 = time.monotonic()
-    nav = robot.main()
-    m = nav.perc._puerto._al_escribir.__self__
-    print("Estado final %s, objetivo %d/%d, %.0f s, choques %d, error final %.2f m" % (
-        nav.estado, nav.i, len(nav.objetivos), time.monotonic() - t0, m.choques,
-        math.hypot(m.x - mapa.FIN[0], m.y - config.D_ESTACIONAR)))
-    print("Trayectoria:", mapa.dibujar("sim_trayectoria.png", m.trayectoria, CAJAS))
+    print("El simulador se usa desde robot_total.py: python3 robot_total.py total --sim (o adentro --sim / afuera --sim)")

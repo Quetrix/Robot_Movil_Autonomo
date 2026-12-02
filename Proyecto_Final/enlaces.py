@@ -336,3 +336,45 @@ class Percepcion(Enlace):
         if time.monotonic() - self._t_keepalive >= config.PERIODO_KEEPALIVE_PERC_S:
             self._t_keepalive = time.monotonic()
             self.enviar("K")
+
+
+# ---------------------------------------------------------------- armado del robot (antes en robot.py)
+def construir(args, reg):
+    """(odom, falda, loco, perc, vision) del robot real o del simulador sencillo (args.sim).
+    args: sim, sin_camara, camara. robot_total.py usa esto para el robot real (su simulador es propio)."""
+    from falda import Falda
+    from odometria import Odometria
+    odom = Odometria()
+    falda = Falda(odom.pose_odom)
+    if args.sim:
+        import sim
+        mundo = sim.Mundo(reg)
+        loco = Locomocion(None, reg, odom, puerto=mundo.puerto_loco)
+        perc = Percepcion(None, reg, falda, puerto=mundo.puerto_perc)
+        vision = None if args.sin_camara else sim.VisionSim(mundo)
+        mundo.iniciar(armar_en_s=1.0)
+    else:
+        rutas = {"LOCO": config.PUERTO_LOCO, "PERC": config.PUERTO_PERC}
+        if None in rutas.values():
+            encontrados = buscar_puertos()
+            rutas = {k: v or encontrados.get(k) for k, v in rutas.items()}
+        reg.evento("Puertos: %s" % rutas)
+        if None in rutas.values():
+            raise SystemExit("Falta un ESP32 (%s). Revisar USB o usar diagnostico.py puertos." % rutas)
+        loco = Locomocion(rutas["LOCO"], reg, odom)
+        perc = Percepcion(rutas["PERC"], reg, falda)
+        vision = None
+        if not args.sin_camara:
+            from vision import Vision
+            vision = Vision(reg, getattr(args, "camara", None)).iniciar()
+    loco.iniciar()
+    perc.iniciar()
+    loco.enviar("Q", 1 if config.IR_FRENTE_HABILITADO else 0)
+    return odom, falda, loco, perc, vision
+
+
+def hilo_enter(loco):
+    """Enter = armar / desarmar, igual que el boton del ESP32 (antes en buscar_conos.py)."""
+    import sys
+    for _ in sys.stdin:
+        loco.enviar("A", 0 if loco.armado else 1)

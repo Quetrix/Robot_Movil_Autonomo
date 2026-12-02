@@ -150,9 +150,9 @@ def construir(a, reg, pose_sim=None):
         vision = None if a.sin_camara else sim.VisionSim(mundo)
         mundo.iniciar(armar_en_s=1.0)
     else:
-        import robot
+        import enlaces
         a.camara = getattr(a, "camara", None)
-        odom, falda, loco, perc, vision = robot.construir(a, reg)
+        odom, falda, loco, perc, vision = enlaces.construir(a, reg)
     return mundo, odom, falda, loco, perc, vision
 
 
@@ -169,13 +169,25 @@ def abrir_visor(vision, a):
     return srv, httpd
 
 
-def bucle(obj, odom, reg, srv, corriendo, max_s, terminado, fila):
-    """Lazo a 20 Hz hasta terminado(obj), Ctrl+C o max_s."""
+# Boton apretado con el robot en marcha (--reiniciar-al-parar): se corta la corrida y el programa sale con
+# codigo 3; arrancar.sh lo vuelve a lanzar y el siguiente boton empieza la prueba desde cero.
+PARADO = {"boton": False}
+
+
+def bucle(obj, odom, reg, srv, corriendo, max_s, terminado, fila, reiniciar=False):
+    """Lazo a 20 Hz hasta terminado(obj), Ctrl+C o max_s (o el boton en marcha con reiniciar)."""
     t_ini = t_imp = time.monotonic()
     t_foto = [0.0]
+    armado_visto = getattr(obj.loco, "armado", False)
     while corriendo[0]:
         t0 = time.monotonic()
         obj.paso()
+        armado = getattr(obj.loco, "armado", False)
+        if reiniciar and armado_visto and not armado:
+            PARADO["boton"] = True
+            reg.evento("BOTON con el robot en marcha: corto la corrida (arrancar.sh vuelve a empezar)")
+            break
+        armado_visto = armado_visto or armado
         pm = odom.pose_odom()
         if srv:
             srv.extra = obj.linea()
@@ -249,7 +261,7 @@ def preparar_adentro(ad_a, odom, loco, perc, vision, reg):
     """Al entrar al aula: IR otra vez, TF-Luna barriendo, perfil de color de adentro, calibracion del aula."""
     config.CONO_SEPARACION_M = ad_a.separacion
     ad_a.tol_sep = max(ad_a.tol_sep, config.CONO_SEPARACION_TOL_M)
-    if O.cargar_calibracion(ad_a.piso_adentro):
+    if not ad_a.sim and O.cargar_calibracion(ad_a.piso_adentro):
         x, y, th = odom.pose_odom()
         O.aplicar_calibracion(odom, ad_a.piso_adentro)
         print("Odometria del piso '%s' (aula)." % ad_a.piso_adentro)
@@ -291,7 +303,8 @@ def correr_adentro(ad_a, odom, falda, loco, perc, vision, reg, srv, corriendo, p
     ad = AD.Adentro(loco, perc, vision, odom, reg, ad_a, falda, p3_odom=p3_odom)
     print("ADENTRO: giro %+.0f, P4 -> P5 -> ArUco (para con el TF-Luna a %.2f m)." % (ad_a.giro_inicial, ad_a.paro_aruco),
           flush=True)
-    bucle(ad, odom, reg, srv, corriendo, ad_a.max_s, lambda o: o.estado == "FIN", fila_adentro)
+    bucle(ad, odom, reg, srv, corriendo, ad_a.max_s, lambda o: o.estado == "FIN", fila_adentro,
+          reiniciar=getattr(ad_a, "reiniciar_al_parar", False))
     return ad
 
 
@@ -307,6 +320,10 @@ def resumen_sim(mundo, t_ini, dibujo):
 def cmd_afuera(a, seguir_adentro=None):
     if a.tramos is None:
         a.tramos = TRAMOS_SIM if a.sim else "3.5,6.3,1.7"
+    if a.sim and a.piso == "afuera":
+        # el simulador mueve el robot con config.py (radio, L_GEOM): la calibracion real del piso (en git desde
+        # el 1 dic) lo haria girar mal. Simulado = sin calibracion, salvo --piso explicito.
+        a.piso = "sim"
     AF.preparar_args(a)
     reg = Registro(activo=not a.sin_registro)
     if reg.carpeta:
@@ -316,7 +333,8 @@ def cmd_afuera(a, seguir_adentro=None):
     af = AF.Afuera(loco, perc, vision, odom, reg, a)
     srv, httpd = abrir_visor(vision, a)
     if not a.sim:
-        from buscar_conos import hilo_enter
+        loco.enviar("A", 0)                          # si quedo armado de la corrida anterior, no arranca solo
+        from enlaces import hilo_enter
         threading.Thread(target=hilo_enter, args=(loco,), daemon=True).start()
     corriendo = senales()
     print("Ruta: %s. BOTON (o Enter) arranca; otra vez = paro. Ctrl+C sale." % "  ".join(
@@ -325,11 +343,14 @@ def cmd_afuera(a, seguir_adentro=None):
     t_ini = time.monotonic()
     ad = None
     try:
-        bucle(af, odom, reg, srv, corriendo, a.max_s, lambda o: o.estado == "ADENTRO", fila_afuera)
-        if seguir_adentro is not None and af.estado == "ADENTRO" and corriendo[0]:
+        bucle(af, odom, reg, srv, corriendo, a.max_s, lambda o: o.estado == "ADENTRO", fila_afuera,
+              reiniciar=a.reiniciar_al_parar)
+        if seguir_adentro is not None and af.estado == "ADENTRO" and corriendo[0] and not PARADO["boton"]:
+            seguir_adentro.reiniciar_al_parar = a.reiniciar_al_parar
             ad = correr_adentro(seguir_adentro, odom, falda, loco, perc, vision, reg, srv, corriendo, p3_odom=af.puerta_mem)
     finally:
         loco.parar()
+        loco.enviar("A", 0)                          # terminado: desarmado (el boton arranca la siguiente)
         perc.enviar("F", 0)
         if httpd:
             httpd.shutdown()
@@ -353,8 +374,9 @@ def cmd_adentro(ad_a):
     x, y = p3.punto(ad_a.entrada)
     mundo, odom, falda, loco, perc, vision = construir(ad_a, reg, pose_sim=(x, y, p3.rumbo))
     if not ad_a.sim:
+        loco.enviar("A", 0)                          # si quedo armado de la corrida anterior, no arranca solo
         O.aplicar_calibracion(odom, "afuera")
-        from buscar_conos import hilo_enter
+        from enlaces import hilo_enter
         threading.Thread(target=hilo_enter, args=(loco,), daemon=True).start()
     srv, httpd = abrir_visor(vision, ad_a)
     corriendo = senales()
@@ -364,6 +386,7 @@ def cmd_adentro(ad_a):
         ad = correr_adentro(ad_a, odom, falda, loco, perc, vision, reg, srv, corriendo)
     finally:
         loco.parar()
+        loco.enviar("A", 0)                          # terminado: desarmado (el boton arranca la siguiente)
         perc.enviar("F", 0)
         if httpd:
             httpd.shutdown()
@@ -384,6 +407,8 @@ def argumentos_adentro(lista):
         g.add_argument("--error-sim", type=float, default=0.03)
         g.add_argument("--deriva-sim", type=float, default=0.3)
         g.add_argument("--dibujo", default="sim_adentro.png")
+        g.add_argument("--reiniciar-al-parar", action="store_true",
+                       help="el boton con el robot en marcha corta la corrida y sale (codigo 3); lo usa arrancar.sh")
         g.add_argument("--sim-lateral", action="store_true",
                        help="simulador con mecanum ideal (por defecto el lateral puro no arranca, como el robot real)")
     a = CP.argumentos(lista, extra=extra, descripcion="robot_total.py adentro: " + (AD.__doc__ or ""))
@@ -448,6 +473,8 @@ def opciones_afuera(f):
     f.add_argument("--camara", default=None)
     f.add_argument("--sin-visor", action="store_true")
     f.add_argument("--sim-lateral", action="store_true", help="simulador con mecanum ideal (por defecto el lateral puro no arranca)")
+    f.add_argument("--reiniciar-al-parar", action="store_true",
+                   help="el boton con el robot en marcha corta la corrida y sale (codigo 3); lo usa arrancar.sh")
     f.add_argument("--puerto", type=int, default=8080)
     f.add_argument("--max-s", type=float, default=0)
     f.add_argument("--sin-registro", action="store_true")
@@ -459,3 +486,4 @@ def opciones_afuera(f):
 
 if __name__ == "__main__":
     main()
+    sys.exit(3 if PARADO["boton"] else 0)

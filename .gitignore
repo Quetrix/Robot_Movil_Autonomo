@@ -23,3 +23,7 @@ Proyecto_Final/ultimas_*.zip
 # Las copias de respaldo no van.
 Proyecto_Final/calibracion.json.bak
 Proyecto_Final/calibracion_odometria.json.bak
+
+# Arranque sin laptop (arrancar.sh)
+Proyecto_Final/.detener
+Proyecto_Final/arranque.log

@@ -600,6 +600,14 @@ def ubicar_conos(conos, modelo, alto_cono):
             ang = modelo.rumbo(u, c["y"] + c["h"] / 2)
             base = (modelo.x0 + d * math.cos(ang), modelo.y0 + d * math.sin(ang))
             c["metodo"] = "altura"
+            # Sobre el piso? (1 dic: el toro rojo de la maquina de Red Bull junto a P2 salia como cono). Un cono
+            # entero a < 2 m tiene la base en el piso: el rayo de su base tiene que bajar y tocar el piso a una
+            # distancia parecida. Algo colgado en una pared o maquina da un rayo que no baja o toca lejisimos.
+            # Solo de cerca: de lejos el rayo de la base casi no baja y unos grados de inclinacion lo arruinan.
+            if base_visible and d < 2.0:
+                piso = modelo.al_piso(u, c["y"] + c["h"])
+                if piso is None or math.hypot(piso[0] - modelo.x0, piso[1] - modelo.y0) > 2.5 * d + 0.3:
+                    c["elevado"] = True
         c["xr"], c["yr"] = base
         c["dist"] = math.hypot(*base)
         c["rumbo"] = math.atan2(base[1], base[0])
@@ -634,7 +642,7 @@ def detectar_y_ubicar(bgr, cfg):
     """Para las herramientas: deteccion + posicion con el modelo de camara de la configuracion."""
     conos, mascara = detectar_conos(bgr, cfg)
     modelo = ModeloCamara(bgr.shape[1], bgr.shape[0], cfg["fov_horizontal_grados"])
-    return ubicar_conos(conos, modelo, cfg["alto_cono_m"]), mascara
+    return [c for c in ubicar_conos(conos, modelo, cfg["alto_cono_m"]) if not c.get("elevado")], mascara
 
 
 def texto_conos(conos):
@@ -751,7 +759,7 @@ class Vision:
         conos, _ = detectar_conos(cuadro, self.cfg, manchas)
         for m in manchas:                         # solo direccion: sin forma no hay distancia fiable
             m["rumbo"] = self.modelo.rumbo(m["x"] + m["w"] / 2, m["y"] + m["h"] / 2)
-        ubicar_conos(conos, self.modelo, self.cfg["alto_cono_m"])
+        conos = [c for c in ubicar_conos(conos, self.modelo, self.cfg["alto_cono_m"]) if not c.get("elevado")]
         pares = buscar_pares(conos)
         puerta = pares[0] if pares else None
         aruco = None

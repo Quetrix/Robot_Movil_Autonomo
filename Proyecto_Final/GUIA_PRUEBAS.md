@@ -338,11 +338,11 @@ Con el robot quieto frente a una pared a distancia conocida, estos CSV sirven pa
 
 Solo después de 5.1–5.8.
 
-[P] `python3 robot.py`. Espera el botón: presionarlo arranca, presionarlo de nuevo es paro de emergencia, y otra pulsación continúa la misión. En la terminal, una línea por segundo con estado, objetivo, pose, pasillo libre, enlaces y conos. Ctrl+C detiene el robot y cierra el registro.
+[P] `./arrancar.sh` (o `python3 robot_total.py total`). Espera el botón: presionarlo arranca; presionarlo con el robot en marcha corta la corrida y el programa vuelve a esperar el botón (empieza de cero). En la terminal, una línea por segundo con estado, objetivo, pose, pasillo libre, enlaces y conos. Ctrl+C detiene el robot y cierra el registro.
 
 Empiecen por tramos cortos: inicio → P1, luego P1 → P2 con una caja en el camino. Después de cada intento, [P] `python3 exportar.py --zip` y mándame el zip. Los archivos clave para entender qué pasó son `eventos.txt` (transiciones, puertas vistas, correcciones de pose) y `nav.csv`.
 
-Para probar sin la cámara (solo odometría y esquivar): `python3 robot.py --sin-camara`.
+Para probar sin la cámara (solo odometría y esquivar): `python3 robot_total.py total --sin-camara`.
 
 ## 8. Problemas comunes
 

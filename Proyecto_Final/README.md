@@ -6,7 +6,7 @@ Navegación, visión, odometría, diagnóstico y grabación de datos para la pru
                   power bank 5 V / 3 A (USB-C)
                              │
  Arducam USB ─────────▶ Raspberry Pi 5 ◀──── SSH por WiFi (laptop)
-                        robot.py: visión + falda + odometría + navegación + registro
+                        robot_total.py: calibrar | afuera | adentro | total (visión + falda + odometría + registro)
                 ┌────────────┴─────────────┐
    USB 115200 ↕ V vx vy wz (20 Hz)           USB 115200 ↕ B / F / K
    L: conteos, ref, PWM, flags (50 Hz)       T: TF-Luna (100 Hz)  S: Sharp + IR trasero (25 Hz)
@@ -20,8 +20,9 @@ Navegación, visión, odometría, diagnóstico y grabación de datos para la pru
 | Archivo | Qué hace |
 |---|---|
 | `ayuda.py` | Ayuda de todos los programas: `python3 ayuda.py` lista; `python3 ayuda.py PROGRAMA [SUBCOMANDO]` detalle; `-t` todo, `-o` opciones completas |
-| `robot.py` | Programa de la prueba: espera el botón, recorre las puertas, esquiva y se estaciona en el ArUco |
-| `navegacion.py` | Máquina de estados por comportamientos (RUTA, BUSCAR, ALINEAR, CRUZAR, EVITAR, ESTACIONAR) |
+| `robot_total.py` | Programa de la prueba: `calibrar` (odometría por piso), `afuera`, `adentro`, `total`. Arranca con el botón |
+| `arrancar.sh` / `detener.sh` | Prueba sin laptop: lanza `robot_total.py total` y lo relanza al terminar o al apretar el botón en marcha |
+| `afuera.py`, `adentro.py` | Lógica de cada parte (adentro se apoya en `explorar_aula.py` y `cruzar_puertas.py`) |
 | `mapa.py` | Croquis del enunciado como datos: puertas, ruta, inicio, fin, obstáculos fijos (`python3 mapa.py` lo dibuja) |
 | `vision.py` | Cámara, conos (algoritmo de `Pruebas/Deteccion_Conos`) con posición en el piso y ArUco |
 | `falda.py` | Matriz de ángulos y distancias con TF-Luna + Sharp, compensada con la odometría |
@@ -61,8 +62,8 @@ python3 ayuda.py                      # qué se puede correr aquí (ayuda.py dia
 python3 diagnostico.py puertos        # debe listar un LOCO y un PERC
 python3 diagnostico.py monitor --barrer   # tasas, pérdidas, RPM, TF, Sharp, falda (Ctrl+C sale)
 python3 diagnostico.py teleop         # mover con el teclado; r arma, espacio para
-python3 robot.py                      # la prueba: arranca con el botón
-python3 robot.py --sim                # en la laptop, sin robot
+./arrancar.sh                         # la prueba: arranca con el botón (ver ESTADO.md, secuencia del día)
+python3 robot_total.py total --sim    # en la laptop, sin robot
 python3 recorrido_manual.py           # respaldo del exterior: grabar (teleop) / ajustar / correr (menú)
 ```
 
@@ -169,11 +170,11 @@ Todos los GND unidos.
    - `--modo pwm` (por defecto): reproduce en el tiempo el PWM de la mejor pasada (o `--pasada NOMBRE`) y le suma una corrección proporcional al error de pose respecto a esa pasada (Kp 1.5 /s en posición, 2 /s en rumbo, máx. ±60 PWM por rueda), convertida a PWM con la pendiente PWM/(rad/s) que se ajusta en la propia grabación. En simulación, con la batería al 85 %, el final quedó a 1 cm por odometría (13 cm sin corrección). `--escala-pwm 1.1` sube todo el PWM grabado; `--sin-correccion` lo reproduce tal cual.
    - `--modo trayectoria`: sigue el promedio con `V` (PI del firmware). Solo sirve si el PI arranca bien.
 
-Límites: todo está en el marco de la pose de inicio. Hay que marcar la posición y el rumbo con cinta, porque 2° de error son unos 35 cm laterales a 10 m. La corrección usa la odometría, así que no ve el deslizamiento. Los sensores se graban pero no se usan al repetir. Al terminar el robot queda detenido y desarmado: **no está enlazado con `robot.py`**. `recorridos/` no se sube (las pasadas quedan en la Pi); respaldar con `scp`. Sin robot: `python3 recorrido_manual.py --sim grabar` (teclado real) y `--sim correr`.
+Límites: todo está en el marco de la pose de inicio. Hay que marcar la posición y el rumbo con cinta, porque 2° de error son unos 35 cm laterales a 10 m. La corrección usa la odometría, así que no ve el deslizamiento. Los sensores se graban pero no se usan al repetir. Al terminar el robot queda detenido y desarmado: **no está enlazado con `robot_total.py`**. `recorridos/` no se sube (las pasadas quedan en la Pi); respaldar con `scp`. Sin robot: `python3 recorrido_manual.py --sim grabar` (teclado real) y `--sim correr`.
 
 ## Registro de datos
 
-Cada `robot.py`, `diagnostico.py monitor/teleop` y `calibrar.py` crea `registros/AAAAMMDD_HHMMSS/` con:
+Cada `robot_total.py`, `diagnostico.py monitor/teleop` y `calibrar.py` crea `registros/AAAAMMDD_HHMMSS/` con:
 
 - `crudo_loco.txt` y `crudo_perc.txt`: cada línea del USB, en ambos sentidos, con el tiempo de la Pi. Con esto se reconstruye todo lo demás (odometría con otro radio, otra fusión, etc.).
 - `nav.csv` a 10 Hz: estado, objetivo, pose mundo y odom, comando, pasillo libre, conos, puerta y ArUco vistos, IR, armado.
@@ -192,6 +193,6 @@ Cada paso tiene un criterio para darlo por bueno. Lo marcado [MEDIR]/[CALIBRAR] 
 4. **Servo y TF-Luna.** Medir con transportador las anclas −60/0/+60 (`SERVO_US_*`). Luego `calibrar.py lag`. Criterio: el canto de una caja cae en el mismo ángulo a ±2° en los dos sentidos del barrido.
 5. **Sharp.** `calibrar.py sharp` y pegar las tablas. Medir el yaw real en la escala y la distancia pivote–cara (`geometria_robot.py`).
 6. **Cámara.** Montarla a **12° hacia abajo** (óptimo para la lente a 222 mm; alturas medidas el 25 nov ya en `geometria_robot.py`). `calibrar.py camara`. Recalibrar el color **en el lugar de la prueba** con la cámara conectada a la laptop (`herramientas_conos/paso2_calibrar_color.py`) y copiar `config_conos.json` a la Pi. El rango actual tiene V mínimo 222: solo acepta naranja muy iluminado y probablemente falle en el pasillo.
-7. **Tramos.** Corridas de `robot.py` con 1–2 puertas y una caja. Revisar `eventos.txt` (las correcciones de pose al cruzar deben ser de pocos cm a pocas decenas de cm) y las fotos.
+7. **Tramos.** Corridas de `robot_total.py` (`afuera`, `adentro`). Revisar `eventos.txt` (las correcciones de pose al cruzar deben ser de pocos cm a pocas decenas de cm) y las fotos.
 8. **Croquis real.** Si dejan medir el recorrido antes de la prueba, poner las posiciones reales de las puertas en `mapa.py` (la figura no está a escala).
 9. **ArUco.** Pedir al profesor diccionario, tamaño y si va en pared o piso. Poner `ARUCO_LADO_M` y `D_ESTACIONAR`.

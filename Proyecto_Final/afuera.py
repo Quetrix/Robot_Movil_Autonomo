@@ -528,8 +528,16 @@ class Afuera:
     def _vigilar_tf(self, pose):
         """TF-Luna al frente: algo a menos de --paro-m. True si paso a OBSTACULO."""
         tf = self.perc.tf_frontal() if hasattr(self.perc, "tf_frontal") else None
+        # recien arrancado no cuenta (1 dic 17:33: 0.27 m justo al arrancar el tramo 2, retrocedio y el rumbo quedo
+        # en -104): al acelerar el robot cabecea y el TF puede ver el piso. Afuera no hay obstaculos (30 nov).
+        if getattr(self, "_tf_ref", None) != self.t_estado:     # primer paso del AVANZAR: estaba libre al arrancar?
+            self._tf_ref = self.t_estado
+            self._tf_libre0 = tf is None or tf > self.a.paro_m + 0.3
+        if self._tf_libre0 and time.monotonic() - self.t_estado < self.a.tf_gracia:   # (si arranca con algo cerca, no hay gracia)
+            self._tf_n = 0
+            return False
         self._tf_n = self._tf_n + 1 if (tf is not None and tf < self.a.paro_m) else 0
-        if self._tf_n < 3:
+        if self._tf_n < self.a.tf_n:
             return False
         self._tf_n = 0
         self.obst_n += 1
@@ -694,6 +702,8 @@ def opciones(p):
     g.add_argument("--ancla-max", type=float, default=0.6, help="el ancla no cambia el largo fijo mas que esto, m")
     g.add_argument("--sin-obstaculos", action="store_true", help="sin TF-Luna, sin ajuste en marcha ni reubicar (como afuera-v1)")
     g.add_argument("--paro-m", type=float, default=0.30, help="TF-Luna al frente: para si algo esta mas cerca, m [MEDIR el sensor al parachoques]")
+    g.add_argument("--tf-n", type=int, default=3, help="lecturas seguidas del TF-Luna bajo --paro-m para parar")
+    g.add_argument("--tf-gracia", type=float, default=0.8, help="al (re)arrancar un tramo el TF no cuenta este tiempo, s")
     g.add_argument("--pared-cerca", type=float, default=0.6, help="pared al frente a esto del final del tramo: lo da por terminado, m")
     g.add_argument("--separar", type=float, default=0.30, help="tras parar por un obstaculo la recta se corre esto de lado, m")
     g.add_argument("--holgura", type=float, default=0.24, help="un cono mas cerca que esto de la trayectoria: se corre la recta, m "

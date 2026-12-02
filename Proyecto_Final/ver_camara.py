@@ -5,7 +5,7 @@
     python3 ver_camara.py --puerto 8000   # otro puerto
     python3 ver_camara.py --camara 0      # otro indice de camara
 
-Usa la MISMA vision que robot.py (conos por color + forma, puerta, ArUco), asi que lo que se dibuja
+Usa la MISMA vision que robot_total.py (conos por color + forma, puerta, ArUco), asi que lo que se dibuja
 es lo que el robot cree ver: recuadro verde con distancia y rumbo de cada cono, linea amarilla
 entre los dos conos de una puerta, y el cuadro del ArUco con su ID y distancia.
 
@@ -17,12 +17,12 @@ METODO DE COLOR (1 dic): "Naranja" usa el canal R - max(G,B) (cuanto mas rojo qu
     tiene que tener forma de triangulo con la punta arriba. "HSV" es el metodo de antes. Cada perfil
     guarda su metodo; los perfiles guardados antes del 1 dic siguen en HSV hasta recalibrarlos.
 
-CALIBRAR: un perfil por zona de luz (afuera / adentro; robot.py los elige segun la puerta:
+CALIBRAR: un perfil por zona de luz (afuera / adentro; robot_total.py usa "afuera" y luego "adentro":
     config.PERFIL_POR_PUERTA). Elegir o crear el perfil -> "1. Empezar de cero" (pasa a metodo
     Naranja) -> recuadro sobre el cuerpo de un cono -> "2. Auto" (exposicion manual que deja mas
     naranja sin quemar + color del recuadro) -> recuadro sobre cada cono que falte (el umbral baja
     hasta que entra el cono mas debil) -> la linea de diagnostico en verde con PUERTA -> "3. Guardar".
-    Tambien se abre con robot.py corriendo (misma pagina, puerto 8080).
+    Tambien se abre con robot_total.py corriendo (misma pagina, puerto 8080).
     Requiere v4l2-ctl en la Pi para la camara: sudo apt install v4l-utils.
 
 DESDE LA LAPTOP SIN CABLE: conectarse a la misma red que la Pi (o a su hotspot Robot-MT9005),
@@ -32,7 +32,7 @@ y abrir en el navegador de la laptop la direccion que imprime. Si el puerto no s
 red de la universidad), abrir el SSH con tunel y usar http://localhost:8080 :
     ssh -L 8080:localhost:8080 fede@robo-pi-5.local
 
-Solo una cosa puede usar la camara a la vez: cerrar robot.py y diagnostico.py camara antes.
+Solo una cosa puede usar la camara a la vez: cerrar robot_total.py (o ./detener.sh) y diagnostico.py camara antes.
 No tiene contrasena: es para probar en tu red; cerrarlo con Ctrl+C al terminar.
 """
 import argparse
@@ -89,7 +89,7 @@ img{max-width:100%;border:1px solid #444;cursor:crosshair;display:block}.f{margi
 <tr><td>2 conos pero "sin puerta"</td><td>Separacion medida fuera de rango</td><td>Revisar "Conos": alto 0.23 m y espacio libre 0.50 m. Si todas las distancias salen escaladas, el alto esta mal.</td></tr>
 <tr><td>Funcionaba y de pronto no (nubes, otra hora)</td><td>Cambio la luz y la exposicion esta fija</td><td>Auto otra vez y Guardar. Con luz muy variable, auto exposure en automatico + recalibrar color tambien es valido.</td></tr>
 </table>
-<div class="g">Reglas: primero la camara (exposicion), despues el color. Calibrar donde va a pasar el robot y a la distancia real (1-3 m). Un perfil por zona: robot.py cambia solo segun la puerta. Guardar siempre al terminar (estado en verde).</div>
+<div class="g">Reglas: primero la camara (exposicion), despues el color. Calibrar donde va a pasar el robot y a la distancia real (1-3 m). Un perfil por zona: robot_total.py usa afuera y despues adentro. Guardar siempre al terminar (estado en verde).</div>
 </details></div>
 <div id="cuerpo"><div><div style="margin-bottom:4px"><button id="bv" onclick="modo('video')">Video</button><button id="bm" onclick="modo('mascara')">Mascara</button>
 <button id="bc" onclick="modo('canal')">Canal naranja</button>
@@ -223,7 +223,7 @@ def componer(cuadro, resultado, fps, extra=""):
     texto = "  |  ".join(partes)
     cv2.rectangle(img, (0, 0), (ancho, 30), (0, 0, 0), -1)               # franja oscura para leer el texto
     cv2.putText(img, texto, (8, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 1, cv2.LINE_AA)
-    if extra:                                                            # estado del robot (buscar_conos.py)
+    if extra:                                                            # estado del robot (robot_total.py)
         cv2.rectangle(img, (0, 30), (ancho, 58), (0, 0, 0), -1)
         cv2.putText(img, extra, (8, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2, cv2.LINE_AA)
     return img
@@ -338,7 +338,7 @@ class Servidor:
         self.muestras = []                                  # (h, s, v) de cada clic
         self.original = (list(vision.cfg["hsv_min"]), list(vision.cfg["hsv_max"]))
         self._msg, self._t_msg = "", 0.0
-        self.extra = ""                                     # texto de estado extra (lo pone buscar_conos.py)
+        self.extra = ""                                     # texto de estado extra (lo pone robot_total.py)
         self.manual = False                                 # ajustado con sliders
         self.pila = []                                      # cuantas muestras aporto cada seleccion
         self.ultima_caja = None                             # (xa, ya, xb, yb) del ultimo recuadro
@@ -389,11 +389,9 @@ class Servidor:
                        or guardado.get("controles", {}) != cfg.get("controles", {})
                        or guardado.get("metodo", "hsv") != cfg.get("metodo", "hsv")
                        or (naranja and guardado.get("umbral_naranja") != cfg.get("umbral_naranja")))
-        usa = {}
-        for p, nombre in V.config.PERFIL_POR_PUERTA.items():
-            usa.setdefault(nombre, []).append(p)
-        robot = "robot.py usa: " + "; ".join("%s en %s%s" % (n, ", ".join(ps), "" if n in cfg["perfiles"] else " (NO EXISTE)")
-                                              for n, ps in usa.items())
+        usa = {"afuera": ["P1", "P2", "P3"], "adentro": ["P4", "P5", "ArUco"]}     # robot_total.py (--perfil / --perfil-adentro)
+        robot = "robot_total.py usa: " + "; ".join("%s en %s%s" % (n, ", ".join(ps), "" if n in cfg["perfiles"] else " (NO EXISTE)")
+                                                    for n, ps in usa.items())
         return {"hsv_min": cfg["hsv_min"], "hsv_max": cfg["hsv_max"], "clics": len(self.muestras), "selecciones": len(self.pila),
                 "metodo": cfg.get("metodo", "hsv"), "umbral_naranja": int(cfg.get("umbral_naranja", V.UMBRAL_NARANJA_DEFECTO)),
                 "medianas": len([m for m in self.medianas if m is not None]),
@@ -814,7 +812,7 @@ def main():
     try:
         v = V.Vision(None, a.camara).iniciar()
     except RuntimeError as e:
-        raise SystemExit("%s. Cierra robot.py / diagnostico.py camara si estan abiertos, o prueba --camara N." % e)
+        raise SystemExit("%s. Cierra robot_total.py (./detener.sh) / diagnostico.py camara si estan abiertos, o prueba --camara N." % e)
     v.buscar_aruco_siempre = True
     if a.perfil and not v.usar_perfil(a.perfil):
         print("No existe el perfil %s; se crea al guardar. Perfiles: %s" % (a.perfil, ", ".join(v.cfg["perfiles"])))

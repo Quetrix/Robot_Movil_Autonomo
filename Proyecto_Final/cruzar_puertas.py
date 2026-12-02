@@ -9,7 +9,7 @@ la siguiente, primero al frente y luego a los lados. Si no ve ninguna, se detien
 
 ARRANQUE: BOTON del robot o Enter en esta terminal; otra vez = PARO. Ctrl+C para y sale.
 VISOR: http://<ip de la Pi>:8080 (hotspot: http://192.168.50.1:8080). La franja verde dice el estado.
-No abrir a la vez robot.py, ver_camara.py, buscar_conos.py ni diagnostico.py.
+No abrir a la vez robot_total.py, ver_camara.py ni diagnostico.py.
 
 IMPORTANTE: --alto-cono debe ser el alto REAL de los conos: la distancia sale de su altura aparente.
 Con el alto equivocado todas las distancias salen escaladas (23.5 en vez de 18.5 cm = +27 %).
@@ -46,7 +46,7 @@ import threading
 import time
 
 import config
-import robot
+import enlaces
 from odometria import a_global, a_local, envolver
 from registro import Registro
 
@@ -381,7 +381,7 @@ def main():
     reg = Registro(activo=not args.sin_registro)
     if reg.carpeta:
         reg.evento("Registro en " + reg.carpeta)
-    odom, falda, loco, perc, vision = robot.construir(args, reg)
+    odom, falda, loco, perc, vision = enlaces.construir(args, reg)
     vision.buscar_aruco_siempre = False
     if hasattr(vision, "cfg"):
         if args.alto_cono:
@@ -403,7 +403,7 @@ def main():
         for ip in ver_camara.direcciones() or ["<IP de la Pi>"]:
             print("    http://%s:%d" % (ip, args.puerto))
     if not args.sim:
-        from buscar_conos import hilo_enter
+        from enlaces import hilo_enter
         threading.Thread(target=hilo_enter, args=(loco,), daemon=True).start()
 
     corriendo = [True]

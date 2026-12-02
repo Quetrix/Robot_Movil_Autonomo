@@ -1,10 +1,67 @@
 # Estado del robot — documento de traspaso
 
-**Última actualización:** 1 dic 2026, 21:10 (calibraciones en git; antes, Adentro sin desplazamiento lateral, ver bitácora). Traspaso de la noche: [`TRASPASO_1DIC.md`](TRASPASO_1DIC.md) (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
+**Última actualización:** 1 dic 2026, 22:30 (todo en `main`; [secuencia del día de la prueba](#secuencia-del-día-de-la-prueba-2-dic-f3-03); arranque con botón con `arrancar.sh`). Traspaso de la noche: [`TRASPASO_1DIC.md`](TRASPASO_1DIC.md) (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
 
 Este archivo es el punto de partida para cualquiera del equipo que trabaje con el robot. Dice qué funciona, qué falta, cómo conectarse y qué cuidar. **Cada prueba o cambio se anota aquí** (ver [cómo mantenerlo](#cómo-mantener-este-documento)). El paso a paso de cada prueba está en [`Proyecto_Final/GUIA_PRUEBAS.md`](Proyecto_Final/GUIA_PRUEBAS.md); la arquitectura, el protocolo y el pinout, en [`Proyecto_Final/README.md`](Proyecto_Final/README.md).
 
 **Resumen:** los enlaces USB, la alimentación, el barrido del TF-Luna y el control de las ruedas (con el robot levantado) están verificados. En el piso: detección de conos en la Pi funcionando, radio de rueda calibrado y Sharp/TF calibrados (30 nov). El giro en el sitio no arrancaba a baja velocidad: se subieron los pisos de velocidad. Falta `L_GEOM`, la cámara en el lugar de la prueba y las corridas de navegación (`cruzar_puertas.py` para practicar puertas en cualquier lugar). El cable del servo es intermitente; hay un plan B con sensores fijos que se activa con una línea. Para el exterior hay un respaldo de emergencia: `recorrido_manual.py` (se maneja desde la laptop con PWM directo, se graba y el robot repite el PWM con corrección por odometría), probado solo en simulación.
+
+---
+
+## Secuencia del día de la prueba (2 dic, F3-03)
+
+Todo desde `~/Robot_Movil_Autonomo/Proyecto_Final` en la Pi, rama `main`. Lo que se calibra en el sitio se sube a git **desde la Pi** (paso 7).
+
+**0. Hoy en la noche (una vez).**
+- Cargar las 2×18650, el power bank y la laptop. Llevar cinta métrica y cinta de papel.
+- Guardar los perfiles de color de hoy, que solo están en la Pi: `cp ~/pruebas-1dic/Proyecto_Final/config_conos.json ~/config_conos_1dic.json`.
+- Pasar a `main` (pasos 1 y 2) y subir esos perfiles como respaldo: `cp ~/config_conos_1dic.json Proyecto_Final/config_conos.json && git add Proyecto_Final/config_conos.json && git commit -m "perfiles de color del 1 dic" && git push`.
+
+**1. Encender y conectarse.** Encender el robot (botón de las 18650 y power bank). `ssh fede@robo-pi-5.local`. `python3 diagnostico.py puertos` (deben salir LOCO y PERC) y `python3 diagnostico.py salud` (`throttled=0x0`).
+
+**2. Código.**
+```
+cd ~/Robot_Movil_Autonomo
+mv Proyecto_Final/calibracion.json Proyecto_Final/calibracion.json.bak 2>/dev/null
+mv Proyecto_Final/calibracion_odometria.json Proyecto_Final/calibracion_odometria.json.bak 2>/dev/null
+git checkout main && git pull
+cd Proyecto_Final && python3 -m unittest discover pruebas     # todo OK
+```
+
+**3. Medir el recorrido de afuera** con cinta (anotar en la tabla de abajo). Tramo 1 = inicio → punto donde gira a la derecha (al centro del pasillo). Tramo 2 = ese giro → punto donde gira a la izquierda frente a P3. Tramo 3 = de ahí hasta ~0.4 m pasando P3. Anotar también la distancia del centro de P1 al primer giro (sirve para `--tras-puerta`). Revisar que los dos giros sean de ~90°.
+
+| Medida | Croquis (actual) | Medido |
+|---|---|---|
+| Tramo 1 (inicio → giro derecha) | 3.5 m | |
+| Centro de P1 → giro derecha | — | |
+| Tramo 2 (giro → giro izquierda) | 6.3 m | |
+| Tramo 3 (giro → 0.4 m pasando P3) | 1.7 m | |
+
+**4. Colores** (con la luz real; repetir si cambia mucho el sol). `python3 ver_camara.py --perfil afuera` y abrir `http://robo-pi-5.local:8080`. Con el robot frente a P1 o P2 a 1–3 m: "1. Empezar de cero" → recuadro sobre un cono → "2. Auto" → recuadro sobre cada cono que falte → línea verde con PUERTA → "3. Guardar". Mirar que el toro de la máquina de Red Bull no salga como cono (si sale, subir el umbral). Repetir dentro del aula con `--perfil adentro` mirando P4. Ctrl+C.
+
+**5. Odometría en el concreto de afuera** (recta libre de 2.5 m y espacio para girar): `python3 robot_total.py calibrar --piso afuera --vel 0.30`. Marcar con cinta y responder lo que pide: distancias **en cm** (número solo, p. ej. `201.5`; también sirve `2.015m`), también en la validación (el 1 dic se guardó 0.01 m por escribir 1). Medir el desvío lateral al final del avance (Afuera lo compensa; hoy está sin medir). Guardar. Si sobra tiempo, `--piso aula` en el piso del aula (Adentro lo usa al entrar).
+
+**6. Corridas de prueba** (con la laptop; Enter o el botón arrancan/paran):
+- Afuera sola: `python3 robot_total.py afuera --tramos T1,T2,T3`. Exportar (`python3 exportar_corrida.py`) y revisar que las correcciones sean de pocos cm.
+- Adentro sola (robot 0.4 m pasando P3, mirando hacia adentro): `python3 robot_total.py adentro`. Si después del giro inicial no ve P4, ajustar `--giro-inicial` (72); si tras P4 no ve P5, `--giro-p4` (−60).
+- Completa: `python3 robot_total.py total --tramos T1,T2,T3` (más `--giro-inicial G` y `--adentro "--giro-p4 G4"` si se cambiaron).
+
+**7. Subir lo calibrado** (desde la Pi): `git add Proyecto_Final/config_conos.json Proyecto_Final/calibracion_odometria.json && git commit -m "calibracion en sitio 2 dic" && git push`.
+
+**8. Prueba oficial (sin laptop).**
+```
+nohup ./arrancar.sh total --tramos T1,T2,T3 > arranque.log 2>&1 &
+tail -f arranque.log      # opcional; Ctrl+C sale del tail, el robot sigue esperando
+```
+- Poner el robot en el inicio y apretar el **BOTÓN**: hace afuera y luego adentro, y para frente al ArUco (TF-Luna < 0.30 m).
+- **BOTÓN con el robot en marcha** = para y corta la corrida. El programa se reinicia solo (~5 s; esperar a que `arranque.log` diga "esperando el BOTON" antes de apretar de nuevo). Volver a ponerlo en el inicio y apretar: empieza de cero.
+- Al terminar: `./detener.sh` y `python3 exportar_corrida.py` (la última corrida).
+
+**Si algo falla en el sitio:**
+- Para afuera sin motivo (TF-Luna con sol): agregar `--sin-obstaculos`. Afuera no hay obstáculos; pierde también el centrado en marcha y el retroceso cuando se pasa de una puerta.
+- Toma un ArUco falso: `--adentro "--aruco-id 1"`, si el marcador de la prueba es el ID 1. Comprobarlo en `ver_camara.py`, que dibuja el ID.
+- Adentro se traba en ALINEAR o REUBICAR: `--adentro "--sin-reubicar"`. Último recurso: `--holonomico`, pero el robot no se desplaza de lado.
+- El FOV (60°) se deja como está: las distancias y las puertas salen bien en todas las corridas del 1 dic.
 
 ---
 
@@ -17,7 +74,7 @@ Marcas: ✅ hecho y verificado · 🟡 hecho sin verificar · ⬜ pendiente · �
 - ✅ `usb_max_current_enable=1` en la Pi; `diagnostico.py salud` → `throttled=0x0` con todo conectado.
 - ✅ Prueba de esfuerzo (sección 3 de la guía): `teleop` 4.3 min, servo barriendo y motores girando, sin pérdidas ni reinicios.
 - ⬜ Instalar el script de red de respaldo en la Pi (ver [Red de la Pi](#red-de-la-pi-y-ssh)) y comprobarlo en dos lugares: uno con red conocida y otro sin ella.
-- ⬜ Definir cómo arranca `robot.py` en la prueba sin laptop conectada. Hoy muere si se cierra el SSH (no maneja SIGHUP). Opciones: `nohup` o un servicio systemd que lo arranque y espere el botón.
+- 🟡 Arranque sin laptop: `nohup ./arrancar.sh total ... > arranque.log 2>&1 &` (1 dic, 22:30). El botón arranca; el botón en marcha corta y reinicia. Probado en simulación; falta en el robot.
 
 ### Locomoción
 - ✅ Firmware `loco-final-1.1` cargado: feedforward remedido con 2×18650 e impulso de arranque.
@@ -229,6 +286,13 @@ Después de cada prueba o cambio:
 Lo más reciente arriba.
 
 ### 1 dic 2026
+
+- **22:30 — Corridas 211159/211408/211745 (aula simulada, `total --tramos 1.7 --giros ""`), revisión de Afuera, arranque con botón, limpieza y merge a `main`.**
+  Corridas: Adentro sin lateral funcionó (`vy` = 0 en todo `nav.csv`, la pose se mueve en cada maniobra); P4 y P5 cruzadas en las tres con ≤ 0.08 m de lateral; desvíos de 0.12–0.13 m y de vuelta directo a la puerta; REUBICAR recuperó la puerta en 4 de 5 veces (15–19 cuadros desde 1.3 m). Problemas: (a) **ArUco falsos** "id 0" (foto de 50.62 s en 211745: escalera y cono, sin marcador) movieron P5 esperada 4.8 m y causaron descartes y dos REUBICAR; (b) un punto suelto tras el giro inicial mandó AVANZAR_B a ESCAPAR (211159); (c) ALINEAR tarda 8–10 s (girar-avanzar-girar, a veces dos pasadas); (d) al final siguió un celular que se movía 3.5 m (correcto: la cámara lo seguía viendo).
+  Cambios: ArUco solo se cree con `--aruco-n` 3 detecciones coherentes en 1.5 s (también para moverlo > 1 m); AVANZAR_B con el mismo filtro de `--obst-n` lecturas; `vision.ubicar_conos` descarta lo que no apoya en el piso a < 2 m (el rayo de la base no baja o toca el piso a > 2.5× la distancia por altura: el toro de Red Bull); Afuera: el TF-Luna no cuenta los primeros `--tf-gracia` 0.8 s de cada tramo si arrancó libre (17:33: 0.27 m al arrancar el tramo 2); el simulador ya no usa la calibración real del piso (giraba mal con `l_der` 0.184).
+  **Arranque sin laptop:** `arrancar.sh` lanza `robot_total.py total --reiniciar-al-parar` y lo relanza al terminar; el botón con el robot en marcha corta la corrida (código 3) y el siguiente botón empieza de cero; `detener.sh` lo para. Al empezar y al terminar se manda desarmar (antes quedaba armado y la siguiente corrida arrancaba sola). Probado con el simulador.
+  **Retirados:** `robot.py` y `navegacion.py` (programa anterior a `robot_total.py`; `construir` e `hilo_enter` pasaron a `enlaces.py`), `buscar_conos.py` y sus pruebas (`test_buscar_conos`, `test_ruta_afuera`, `test_acercar`). Quedan como biblioteca `cruzar_puertas.py` y `explorar_aula.py` (los usa Adentro); `recorrido_manual.py` queda como plan C. El visor muestra los perfiles que usa `robot_total.py` (afuera, adentro).
+  Secuencia del día arriba. 152 pruebas (5 nuevas, 44 retiradas con los programas viejos); sim `total` 127–138 s y `adentro` 73 s, 0 choques. `1Diciembre` fusionada en `main` (fast-forward).
 
 - **21:10 — Calibraciones en git.** `calibracion.json` (Sharp y TF-Luna, 29 nov) nunca se había subido: en la rama `1Diciembre` se estaba corriendo sin él (valores del firmware), salvo en la carpeta de la Pi donde se generó. Se suben ese y `calibracion_odometria.json` (afuera, 1 dic 17:18); `.gitignore` ya no los excluye (solo los `.bak`). **En la Pi, antes del primer `git pull`:** si existen copias locales sin seguimiento, git se niega a sobrescribirlas; moverlas (`mv calibracion.json calibracion.json.bak`, igual con la de odometría), hacer `git pull` y comparar. De aquí en adelante, quien recalibre en la Pi hace commit y push desde la Pi.
 
