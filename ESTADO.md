@@ -1,6 +1,6 @@
 # Estado del robot — documento de traspaso
 
-**Última actualización:** 1 dic 2026, 18:30 (entradas de la noche abajo) (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
+**Última actualización:** 1 dic 2026, 18:45 (entradas de la noche abajo) (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
 
 Este archivo es el punto de partida para cualquiera del equipo que trabaje con el robot. Dice qué funciona, qué falta, cómo conectarse y qué cuidar. **Cada prueba o cambio se anota aquí** (ver [cómo mantenerlo](#cómo-mantener-este-documento)). El paso a paso de cada prueba está en [`Proyecto_Final/GUIA_PRUEBAS.md`](Proyecto_Final/GUIA_PRUEBAS.md); la arquitectura, el protocolo y el pinout, en [`Proyecto_Final/README.md`](Proyecto_Final/README.md).
 
@@ -229,6 +229,8 @@ Después de cada prueba o cambio:
 Lo más reciente arriba.
 
 ### 1 dic 2026
+
+- **18:45 — Adentro: esquive nuevo (atras, de lado, recto, buscar).** Con un obstaculo al frente: retrocede muy poco (`--d-atras` 0.08 m), se corre de lado puro (90°, al lado mas libre, sin girar) hasta que al frente deja de detectarlo (3 lecturas con > `--d-obst`+0.15 m libres), avanza recto `--d-pasar` 0.4 m por el rumbo que traia y vuelve a BUSCAR mirando primero hacia la puerta o cono que llevaba. Si de un lado no hay lugar (o pasa de `--max-lateral` 0.8 m) prueba el otro; sin salida: ESCAPAR. Si en el tramo recto vuelve a detectar algo, repite atras/lado. `--esquive-viejo` vuelve al diagonal de explorar_aula. Sim adentro con obstaculos: 3 esquives, 0 choques, llega al ArUco. 180 pruebas. Sin probar en el robot.
 
 - **18:30 — Adentro: alinearse con cada puerta, no soltarla, y girar 60 a la derecha tras P4.** Ruta: tras P3 gira 60 izquierda, avanza y mira, cruza P4; al salir de P4 gira **60 a la derecha** respecto de la normal de P4 (`--giro-p4 -60`) y busca P5 igual (avanza un poco y mira al frente); tras P5 `--giro-p5` (0 por defecto, falta definir) y busca el ArUco. Nuevo estado **ALINEAR** antes de ATRAVESAR: va a 0.7 m delante del centro (`--d-aprox`), de frente y centrado (±5 cm `--tol-lateral`, ±7° `--tol-alinear`, a ≤0.18 m/s), se queda quieto mirando la puerta, corrige (hasta 2 veces) y recien cruza; `--sin-alinear` lo quita. **No soltar la puerta**: una puerta confirmada a menos de `--d-memoria` 3 m que la camara deja de ver se sigue por odometria y se cruza (antes volvia a BUSCAR). Sim `total --sim`: P4 y P5 alineadas y cruzadas, 0 choques, llega al ArUco. 179 pruebas. Sin probar en el robot.
 

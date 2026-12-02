@@ -34,6 +34,9 @@ ATRAVESAR, AVANZAR, AVANZAR_B, EVITAR, ESCAPAR) SIN CAMBIAR SU LOGICA, con estos
                 odometria y se cruza (antes volvia a BUSCAR y se perdia).
   GIRO TRAS P4  al terminar de cruzar P4 gira --giro-p4 (-60 = derecha) respecto de la normal de P4 y busca
                 P5 como tras el giro inicial (avanza un poco, mira al frente). --giro-p5 igual tras P5.
+  ESQUIVE       (1 dic, noche) obstaculo: atras --d-atras (0.08 m), de lado (90, el lado mas libre) hasta
+                que al frente deja de detectarlo, recto --d-pasar (0.4 m) y BUSCAR mirando hacia lo que
+                llevaba. --esquive-viejo vuelve al de explorar_aula.
   FIN           quieto.
 """
 import math
@@ -265,6 +268,66 @@ class Adentro(EA.Explorador):
                     self.reg.evento("ADENTRO deje de ver la puerta a %.2f m: sigo hacia ella por odometria" % d_c)
         return super()._acercarse(ahora, pose, puertas, hubo)
 
+    # ------------------------------------------------------------ esquive: atras, de lado, recto, buscar
+    def _evitar(self, ahora, pose, puertas, hubo):
+        """Obstaculo al frente: 1) ATRAS --d-atras (muy poco), 2) DE LADO (90 grados, el lado mas libre)
+        hasta que al frente deje de detectar algo, 3) RECTO --d-pasar por el rumbo que traia, 4) BUSCAR
+        mirando hacia la puerta o cono que llevaba. Si de un lado no hay lugar prueba el otro; sin salida
+        por ningun lado: ESCAPAR. --esquive-viejo deja el de explorar_aula (diagonal y retoma)."""
+        if self.a.esquive_viejo:
+            return super()._evitar(ahora, pose, puertas, hubo)
+        if self.puerta:
+            self._fundir(puertas)
+        ev = getattr(self, "_ev", None)
+        if ev is None or ev["t_estado"] != self.t_estado:     # recien entrado a EVITAR
+            meta = self.puerta["c"] if self.puerta else (self.cono["c"] if self.cono else None)
+            ev = self._ev = {"t_estado": self.t_estado, "fase": "atras", "r0": self.odom.recorrido, "t0": ahora,
+                             "yaw": pose[2], "meta": meta, "libres": 0, "probados": 0}
+            self.reg.evento("ADENTRO esquive: atras, %s, recto" % ("izquierda" if self._lado > 0 else "derecha"))
+        hecho = self.odom.recorrido - ev["r0"]
+        v = self.a.v_evitar
+        rel = envolver(ev["yaw"] - pose[2])
+        wz = CP.saturar(self.a.k_rumbo * rel, 1.0)             # sin girar: mantiene el rumbo que traia
+        if ev["fase"] == "atras":
+            if hecho >= self.a.d_atras or ahora - ev["t0"] > 2.0:
+                ev.update(fase="lado", r0=self.odom.recorrido, t0=ahora)
+                return
+            self.cmd = (-v, 0.0, wz)
+            self.nota = "esquive: atras %.2f m" % hecho
+            return
+        if ev["fase"] == "lado":
+            lado = math.copysign(math.pi / 2, self._lado)
+            if self._libre(pose, lado) < 0.12 or hecho > self.a.max_lateral:     # no hay lugar: el otro lado
+                if ev["probados"] >= 1:
+                    return self._a_escapar("esquive sin salida por ningun lado", pose)
+                ev["probados"] += 1
+                self._lado = -self._lado
+                ev.update(r0=self.odom.recorrido, t0=ahora, libres=0)
+                self.reg.evento("ADENTRO esquive: ese lado no da, pruebo el otro")
+                return
+            frente = self._libre(pose, rel)
+            ev["libres"] = ev["libres"] + 1 if frente >= self.a.d_obst + 0.15 else 0
+            if ev["libres"] >= 3 and hecho >= 0.05:            # ya no lo detecta al frente (3 lecturas)
+                ev.update(fase="recto", r0=self.odom.recorrido, t0=ahora)
+                return
+            self.cmd = (0.0, math.copysign(v, self._lado), wz)
+            self.nota = "esquive: de lado %.2f m, frente libre %.2f m" % (hecho, min(frente, 9.99))
+            return
+        # recto
+        frente = self._libre(pose, rel)
+        if frente < self.a.d_obst:                              # otra vez algo: de nuevo atras y de lado
+            ev.update(fase="atras", r0=self.odom.recorrido, t0=ahora, libres=0)
+            return
+        if hecho >= self.a.d_pasar or ahora - ev["t0"] > 4.0:
+            self._ev = None
+            meta = ev["meta"]
+            self._a_buscar("(esquive: %.2f m recto)" % hecho, pose)
+            if meta is not None and self.estado == "BUSCAR":    # busca primero hacia lo que llevaba
+                self.yaw0 = math.atan2(meta[1] - pose[1], meta[0] - pose[0])
+            return
+        self.cmd = (self.a.v_explorar, 0.0, wz)
+        self.nota = "esquive: recto %.2f / %.2f m" % (hecho, self.a.d_pasar)
+
     def cambiar(self, estado, motivo=""):
         """Antes de ATRAVESAR una puerta, ALINEAR: quieto frente a ella, centrado y de frente."""
         if (estado == "ATRAVESAR" and self.estado == "ACERCARSE" and self.puerta is not None
@@ -489,6 +552,9 @@ def opciones(p):
     g.add_argument("--alinear-max-s", type=float, default=5.0, help="ALINEAR: tope moviendose antes de mirar, s")
     g.add_argument("--d-memoria", type=float, default=3.0,
                    help="puerta confirmada a menos de esto: si la camara la pierde sigue hacia ella por odometria, m")
+    g.add_argument("--d-atras", type=float, default=0.08, help="esquive: retrocede esto antes de correrse de lado, m")
+    g.add_argument("--d-pasar", type=float, default=0.40, help="esquive: avance recto despues de correrse de lado, m")
+    g.add_argument("--esquive-viejo", action="store_true", help="esquive de explorar_aula (diagonal y retoma el objetivo)")
     g.add_argument("--avance-inicial", type=float, default=0.5,
                    help="tras el giro avanza esto (m) por ese rumbo y mira; 0 = busca sin avanzar antes")
     g.add_argument("--avances-ini", type=int, default=4,

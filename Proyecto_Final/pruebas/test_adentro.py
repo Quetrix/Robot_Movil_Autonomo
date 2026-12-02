@@ -186,6 +186,34 @@ class TestAdentro(unittest.TestCase):
         self.assertEqual(ad.estado, "GIRO_INICIAL")
         self.assertAlmostEqual(ad._psi_giro, envolver(0.2 - math.radians(60)), places=6)
 
+    def test_esquive_atras_de_lado_hasta_libre_recto_y_buscar(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True)
+        ad.paso()
+        ad._psi_giro = 0.0
+        obst = {"libre": 0.2}
+        ad._libre = lambda pose, d: (obst["libre"] if abs(d) < 0.5 else 9.0)
+        ad._lado = 1
+        ad._previo = "ACERCARSE"
+        ad.cambiar("EVITAR", "prueba")
+        fases, vys = [], []
+        for _ in range(600):
+            ad.paso()
+            f.mover()
+            time.sleep(0.003)
+            ev = getattr(ad, "_ev", None)
+            if ev and (not fases or fases[-1] != ev["fase"]):
+                fases.append(ev["fase"])
+            if ev and ev["fase"] == "lado":
+                vys.append(ad.cmd[1])
+                if f.pose[1] > 0.25:
+                    obst["libre"] = 9.0                       # ya no lo detecta al frente
+            if ad.estado != "EVITAR":
+                break
+        self.assertEqual(fases, ["atras", "lado", "recto"])
+        self.assertTrue(all(v >= 0 for v in vys) and any(v > 0 for v in vys))   # de lado hacia la izquierda
+        self.assertEqual(ad.estado, "BUSCAR")
+        self.assertLess(f.pose[0], 0.5)                       # retrocedio poco y avanzo ~0.4
+
     def _barrido_con_cono(self, **kw):
         f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, mirar_s=5.0, **kw)
         ad.cambiar("BARRIDO", "prueba")
