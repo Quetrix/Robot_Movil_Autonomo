@@ -889,7 +889,7 @@ class Adentro(EA.Explorador):
     # PI (comando V) no, porque I_TERM_MAX deja la rueda trabada en ~210. Sin tocar el firmware: el desvio de lado
     # manda el comando P (PWM directo) con la mezcla mecanum y corrige el rumbo con la misma mezcla.
     def _puede_lateral(self):
-        return self.a.lateral_p4 and self.k == 1 and not self.a.holonomico     # solo entre P4 y P5
+        return self.a.lateral_p4 and self.a.lateral_desde <= self.k <= 1 and not self.a.holonomico   # (k 0 = antes de P4)
 
     def _pwm_mezcla(self, vx, vy, wz):
         w = [vx - vy - wz, vx + vy + wz, vx + vy - wz, vx - vy + wz]
@@ -1462,7 +1462,10 @@ def opciones(p):
                         "hay que desviarse 35 grados mas o no hay espacio)")
     h.add_argument("--sin-lateral-p4", dest="lateral_p4", action="store_false",
                    help="despues de P4 el desvio NO se desplaza de lado (solo gira y avanza, como antes)")
-    h.add_argument("--pwm-lateral", type=int, default=255, help="desvio lateral: PWM directo de la rueda mas exigida (255 = potencia 9)")
+    h.add_argument("--pwm-lateral", type=int, default=218, help="desvio lateral: PWM directo de la rueda mas exigida (218 = potencia 7: "
+                   "2 dic 13:30, de lado arranca desde 218; 200 apenas, 182 no)")
+    h.add_argument("--lateral-desde", type=int, default=1, help="desvio lateral desde esta puerta de Adentro (0 = desde P4 ya, "
+                   "1 = solo entre P4 y P5)")
     h.add_argument("--margen-lateral", type=float, default=0.10, help="desvio lateral: sigue de lado esto mas tras ver el frente libre, m")
     h.add_argument("--lateral-max-p4", type=float, default=0.8, help="desvio lateral: maximo de lado, m")
     h.add_argument("--sin-linea-p5", dest="linea_p5", action="store_false",
