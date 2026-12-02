@@ -1,6 +1,6 @@
 # Estado del robot — documento de traspaso
 
-**Última actualización:** 1 dic 2026, 19:40 (entradas de la noche abajo) (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
+**Última actualización:** 1 dic 2026, 19:50 (entradas de la noche abajo) (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
 
 Este archivo es el punto de partida para cualquiera del equipo que trabaje con el robot. Dice qué funciona, qué falta, cómo conectarse y qué cuidar. **Cada prueba o cambio se anota aquí** (ver [cómo mantenerlo](#cómo-mantener-este-documento)). El paso a paso de cada prueba está en [`Proyecto_Final/GUIA_PRUEBAS.md`](Proyecto_Final/GUIA_PRUEBAS.md); la arquitectura, el protocolo y el pinout, en [`Proyecto_Final/README.md`](Proyecto_Final/README.md).
 
@@ -229,6 +229,8 @@ Después de cada prueba o cambio:
 Lo más reciente arriba.
 
 ### 1 dic 2026
+
+- **19:50 — Adentro: un solo cono de la puerta buscada -> se deduce la puerta.** Prueba del equipo: cruzaba P4, pero hacia P5 se pegaba al cono derecho, barria hacia la derecha buscando la pareja y daba vueltas sin alinearse. Causa: con un solo cono confirmado explorar_aula va DERECHO al cono hasta 1 m (queda de lado, sin ver la otra), barre alrededor y si no la ve barre a ±90 y explora. Cambio: con el croquis, si el cono esta a menos de `--radio-cono-puerta` 1.5 m de la puerta buscada, la puerta es ese cono y otro a 0.635 m sobre la linea de la puerta (normal del croquis), del lado del centro esperado; el robot va a ALINEAR frente a ese centro, ahi ve los dos conos y corrige. `--cono-solo` vuelve a lo anterior; `--sin-mapa` tambien. 186 pruebas, sim 0 choques. Sin probar en el robot.
 
 - **19:40 — Adentro: cruce por odometria y ALINEAR con mas fuerza.** Prueba del equipo: llegaba y cruzaba mejor, pero se detenia justo entre los conos y empezaba a barrer; y frente a los conos ALINEAR se quedaba quieto o se movia muy poco. Causas: (a) ATRAVESAR terminaba cuando la odometria creia ir 0.30 m pasado el CENTRO ESTIMADO de la puerta: si la camara estimo la puerta mas cerca de lo real, termina en medio de los conos; ademas entre -0.45 y 0 m se paraba a corregir de lado (con poca fuerza, justo cuando ya no ve los conos); (b) ALINEAR pedia 0.15-0.18 m/s, en el limite de arranque, y peor de lado. Cambios: ATRAVESAR nuevo: al entrar (ya alineado) calcula la distancia que falta para dejar el centro `--d-salida` 0.45 m atras (lo que necesita para girar sin tocar los conos) y avanza recto eso por odometria a `--v-cruce`, sin pararse; solo una correccion de lado suave (≤0.10 m/s) mientras aun no llega a la linea. Despues sigue AVANZAR 0.40 m. ALINEAR: `--v-alinear` 0.25, `--v-alinear-min` 0.22 que sube sola hasta x1.6 si en 0.5 s no se movio, giro minimo `--w-alinear-min` 0.9 rad/s, `--alinear-max-s` 3 s y una sola correccion extra (`--alinear-vueltas` 1). `--cruce-viejo` vuelve al cruce anterior. Sim: cruza P4 y P5 con 1.2 m por odometria, 0 choques, llega al ArUco. 184 pruebas. Sin probar en el robot.
 

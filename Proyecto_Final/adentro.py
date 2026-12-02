@@ -283,7 +283,35 @@ class Adentro(EA.Explorador):
 
     def _a_cono(self, c, pose, motivo):
         self.inicial, self._giro_pend = False, None
+        p = self._puerta_de_un_cono(c, pose)
+        if p is not None:                                  # un solo cono de la puerta buscada: la puerta se deduce
+            self.reg.evento("ADENTRO un cono de %s a %.2f m: deduzco la puerta (centro %.2f m al %s del cono)" % (
+                self._objetivo(), math.dist(pose[:2], c), config.CONO_SEPARACION_M / 2, p["lado"]))
+            return self._a_puerta(p, pose, "(deducida de un cono %s)" % motivo)
         return super()._a_cono(c, pose, motivo)
+
+    def _puerta_de_un_cono(self, c, pose):
+        """Con el croquis: si el cono esta cerca de la puerta buscada, la puerta es ese cono y otro a 0.635 m
+        sobre la linea de la puerta (perpendicular a su normal del croquis), del lado del centro esperado.
+        Asi el robot va al punto de alineacion FRENTE a la puerta, ve los dos conos y corrige, en vez de ir
+        derecho al cono (se pegaba a el y barria buscando la pareja)."""
+        if self.a.sin_mapa or self.a.cono_solo or self.k >= 2 or not self.esperado:
+            return None
+        nombre = self._objetivo()
+        e = self.esperado.get(nombre)
+        if e is None or math.dist(c, e) > self.a.radio_cono_puerta:
+            return None
+        u = envolver(next(p.rumbo for p in mapa.PUERTAS if p.nombre == nombre) + self.dth)
+        lx, ly = -math.sin(u), math.cos(u)                  # direccion de la linea de la puerta
+        h = config.CONO_SEPARACION_M / 2
+        cands = [((c[0] + k * h * lx, c[1] + k * h * ly), k) for k in (1, -1)]
+        centro, k = min(cands, key=lambda t: math.dist(t[0], e))
+        # la normal apunta a donde va el robot (lejos de el)
+        if (centro[0] - pose[0]) * math.cos(u) + (centro[1] - pose[1]) * math.sin(u) < 0:
+            u = envolver(u + math.pi)
+        otro = (c[0] + 2 * k * h * lx, c[1] + 2 * k * h * ly)
+        return {"c": centro, "u": u, "conos": [c, otro], "t": time.monotonic(), "deducida": True,
+                "lado": "izquierdo" if a_local(pose, centro)[1] > a_local(pose, c)[1] else "derecho"}
 
     # ------------------------------------------------------------ puerta: no soltarla y alinearse
     def _geo(self, pose):
@@ -649,6 +677,10 @@ def opciones(p):
     g.add_argument("--w-alinear-min", type=float, default=0.9, help="ALINEAR: giro minimo al corregir el rumbo, rad/s")
     g.add_argument("--alinear-vueltas", type=int, default=1, help="ALINEAR: correcciones extra despues de mirar quieto")
     g.add_argument("--cruce-viejo", action="store_true", help="ATRAVESAR de explorar_aula (termina por el centro estimado)")
+    g.add_argument("--cono-solo", action="store_true",
+                   help="un cono solo: ir al cono y barrer buscando la pareja (antes); por defecto deduce la puerta con el croquis")
+    g.add_argument("--radio-cono-puerta", type=float, default=1.5,
+                   help="un cono a menos de esto de la puerta esperada se toma como de esa puerta, m")
     g.add_argument("--d-memoria", type=float, default=3.0,
                    help="puerta confirmada a menos de esto: si la camara la pierde sigue hacia ella por odometria, m")
     g.add_argument("--d-atras", type=float, default=0.08, help="esquive: retrocede esto antes de correrse de lado, m")

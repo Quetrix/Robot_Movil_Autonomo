@@ -275,6 +275,31 @@ class TestAdentro(unittest.TestCase):
         self.assertGreater(f.pose[0], 0.7 + 0.44)             # el centro de la puerta quedo --d-salida atras
         self.assertEqual(len(ad.cruzadas), n0 + 1)
 
+    def test_un_cono_de_p5_se_vuelve_puerta_hacia_el_centro_esperado(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0))
+        ad.paso()
+        ad._psi_giro = 0.0
+        ad.anclar_mapa(f.pose_odom())
+        ad.k = 1                                              # buscando P5
+        e = ad.esperado["P5"]
+        u = envolver(-math.pi / 2 + ad.dth)
+        lx, ly = -math.sin(u), math.cos(u)
+        cono = (e[0] + 0.3175 * lx, e[1] + 0.3175 * ly)      # el cono de un lado de P5
+        ad._a_cono(cono, f.pose_odom(), "(prueba)")
+        self.assertEqual(ad.estado, "ACERCARSE")
+        self.assertIsNotNone(ad.puerta)
+        self.assertIsNone(ad.cono)
+        self.assertLess(math.dist(ad.puerta["c"], e), 0.05)  # va al centro de la puerta, no al cono
+
+    def test_cono_solo_va_al_cono(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), cono_solo=True)
+        ad.paso()
+        ad._psi_giro = 0.0
+        ad.anclar_mapa(f.pose_odom())
+        ad.k = 1
+        ad._a_cono(ad.esperado["P5"], f.pose_odom(), "(prueba)")
+        self.assertIsNotNone(ad.cono)
+
     def _barrido_con_cono(self, **kw):
         f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, mirar_s=5.0, **kw)
         ad._psi_giro = 0.0                                    # sin giro inicial: directo al barrido
