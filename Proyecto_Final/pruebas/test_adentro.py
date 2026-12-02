@@ -254,6 +254,27 @@ class TestAdentro(unittest.TestCase):
                 break
         self.assertEqual(ad.estado, "ATRAVESAR")
 
+    def test_cruce_por_odometria_deja_la_puerta_atras_sin_pararse(self):
+        f, ad = nuevo(pose=(0.0, 0.15, 0.0), sin_mapa=True)
+        ad.paso()
+        ad._psi_giro = 0.0
+        ad._a_puerta(self._puerta(c=(0.7, 0.0)), f.pose_odom(), "(prueba)")
+        ad._alineada = True
+        n0 = len(ad.cruzadas)
+        ad.cambiar("ATRAVESAR", "prueba")
+        vx = []
+        for _ in range(600):
+            ad.paso()
+            if ad.estado != "ATRAVESAR":
+                break
+            vx.append(ad.cmd[0])
+            f.mover()
+            time.sleep(0.002)
+        self.assertEqual(ad.estado, "AVANZAR")
+        self.assertTrue(all(v > 0.2 for v in vx[1:]))         # nunca se queda quieto en medio de los conos
+        self.assertGreater(f.pose[0], 0.7 + 0.44)             # el centro de la puerta quedo --d-salida atras
+        self.assertEqual(len(ad.cruzadas), n0 + 1)
+
     def _barrido_con_cono(self, **kw):
         f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, mirar_s=5.0, **kw)
         ad._psi_giro = 0.0                                    # sin giro inicial: directo al barrido
