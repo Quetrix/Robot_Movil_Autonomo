@@ -675,6 +675,7 @@ class Adentro(EA.Explorador):
             mx, my = a_local(pose, meta)
             b = math.atan2(my, mx)
         opciones = []
+        pref = {"der": -1, "izq": 1}.get(self.a.lado_desvio, 0)
         for off in (20, 35, 50, 65):
             for lado in (1, -1):
                 d = b + lado * math.radians(off)
@@ -682,10 +683,13 @@ class Adentro(EA.Explorador):
                     continue
                 libre = self._libre(pose, d)
                 if libre >= self.a.d_libre_desvio:
-                    opciones.append((off, 0 if lado == self._lado_desvio else 1, -min(libre, 3.0), lado, d))
+                    # lado preferido (2 dic: el profesor deja mas espacio a la derecha de los obstaculos): el otro lado
+                    # cuenta --castigo-lado grados de mas; solo gana si por el preferido hay que desviarse mucho mas
+                    costo = off + (self.a.castigo_lado if pref and lado != pref else 0)
+                    opciones.append((costo, 0 if lado == self._lado_desvio else 1, -min(libre, 3.0), lado, d, off))
         if not opciones:
             return None
-        off, _, _, lado, d = min(opciones)
+        _, _, _, lado, d, off = min(opciones)
         self._lado_desvio = lado
         return envolver(pose[2] + d), off * lado
 
@@ -1272,6 +1276,11 @@ def opciones(p):
     h.add_argument("--d-libre-desvio", type=float, default=0.55, help="desvio: pasillo libre minimo del rumbo elegido, m")
     h.add_argument("--desvio-max", type=float, default=0.70, help="desvio: avance maximo por el rumbo libre antes de volver, m")
     h.add_argument("--v-desvio", type=float, default=0.25, help="desvio: velocidad, m/s")
+    h.add_argument("--lado-desvio", default="der", choices=("der", "izq", "ninguno"),
+                   help="desvio: lado preferido para rodear obstaculos (der: el profesor deja mas espacio a la derecha)")
+    h.add_argument("--castigo-lado", type=float, default=30.0,
+                   help="desvio: grados de mas que 'cuesta' el lado no preferido (30: a la izquierda solo si a la derecha "
+                        "hay que desviarse 35 grados mas o no hay espacio)")
     h.add_argument("--sin-desvio-explorar", dest="desvio_explorar", action="store_false",
                    help="explorando (AVANZAR_B) un obstaculo vuelve a mandar a BARRIDO en vez de al desvio (antes del 2 dic 13 h)")
     h.add_argument("--mem-obst-s", type=float, default=20.0, help="un obstaculo confirmado se recuerda esto, s (0 = no)")

@@ -578,6 +578,20 @@ class TestAdentro(unittest.TestCase):
         self.assertGreater(f.pose[0], 1.5)                    # paso la caja
         self.assertTrue(all(abs(v) < 1e-9 for v in vys))
 
+    def test_desvio_prefiere_la_derecha(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True)
+        ad.paso()
+        ad._libre = lambda pose, d: 9.0                       # todo libre: elige el lado preferido
+        self.assertLess(ad._rumbo_desvio(f.pose_odom())[1], 0)
+        ad._libre = lambda pose, d: 0.1 if -math.radians(55) < d < 0 else 9.0   # a la derecha hay que irse a 65: izquierda 20
+        self.assertEqual(ad._rumbo_desvio(f.pose_odom())[1], 20)
+        ad._libre = lambda pose, d: 0.1 if -math.radians(30) < d < 0 else 9.0   # a la derecha basta 35: derecha
+        self.assertEqual(ad._rumbo_desvio(f.pose_odom())[1], -35)
+        f2, ad2 = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, lado_desvio="izq")
+        ad2.paso()
+        ad2._libre = lambda pose, d: 9.0
+        self.assertGreater(ad2._rumbo_desvio(f2.pose_odom())[1], 0)
+
     def test_recuerda_el_obstaculo_aunque_la_falda_lo_olvide(self):
         f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True)
         ad.paso()
