@@ -1133,7 +1133,8 @@ def opciones(p):
     h.add_argument("--lat-max-cruce", type=float, default=0.10,
                    help="no cruza con la puerta corrida mas que esto (libres 0.50, robot 0.20: 0.15 es tocar), m")
     g.add_argument("--aruco-n", type=int, default=3, help="detecciones del ArUco coherentes (1.5 s) para creerle")
-    g.add_argument("--aruco-id", type=int, default=-1, help="solo este ID (-1 = cualquiera; el de la prueba es 1)")
+    g.add_argument("--aruco-id", type=int, default=1,
+                   help="solo este ID: 1 = el marcador de la pared de F3-03 (foto del 1 dic, DICT_ARUCO_ORIGINAL); -1 = cualquiera")
 
 
 def argumentos(lista=None):

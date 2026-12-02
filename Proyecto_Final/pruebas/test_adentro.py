@@ -391,6 +391,18 @@ class TestAdentro(unittest.TestCase):
         esperado = (fin[0] + p5.x - F[0], fin[1] + p5.y - F[1])
         self.assertLess(math.dist(ad.esperado["P5"], esperado), 0.1)
 
+    def test_solo_el_aruco_id_1_por_defecto(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0))
+        ad.anclar_mapa(f.pose_odom())
+        f.resultado = {"t": time.monotonic(), "conos": [], "aruco": {"id": 0, "x": 1.0, "y": 0.0}}
+        for _ in range(6):
+            ad._aruco(f.pose_odom())
+        self.assertIsNone(ad.marcador)                        # el "id 0" falso del 1 dic no cuenta
+        f.resultado["aruco"]["id"] = 1
+        for _ in range(3):
+            ad._aruco(f.pose_odom())
+        self.assertIsNotNone(ad.marcador)
+
     def test_ir_aruco_para_con_el_tf_a_30_cm(self):
         f, ad = nuevo(pose=(0.0, 0.0, 0.0))
         ad.anclar_mapa(f.pose_odom())

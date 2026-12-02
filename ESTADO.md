@@ -37,7 +37,11 @@ cd Proyecto_Final && python3 -m unittest discover pruebas     # todo OK
 | Tramo 2 (giro → giro izquierda) | 6.3 m | |
 | Tramo 3 (giro → 0.4 m pasando P3) | 1.7 m | |
 
-**4. Colores** (con la luz real; repetir si cambia mucho el sol). `python3 ver_camara.py --perfil afuera` y abrir `http://robo-pi-5.local:8080`. Con el robot frente a P1 o P2 a 1–3 m: "1. Empezar de cero" → recuadro sobre un cono → "2. Auto" → recuadro sobre cada cono que falte → línea verde con PUERTA → "3. Guardar". Mirar que el toro de la máquina de Red Bull no salga como cono (si sale, subir el umbral). Repetir dentro del aula con `--perfil adentro` mirando P4. Ctrl+C.
+**4. Colores** (con la luz real; repetir si cambia mucho el sol). `python3 ver_camara.py --perfil afuera` y abrir `http://robo-pi-5.local:8080`. Con el robot frente a P1 o P2 a 1–3 m: "1. Empezar de cero" → recuadro sobre un cono → "2. Auto" → recuadro sobre cada cono que falte → línea verde con PUERTA → "3. Guardar". Calibrar `afuera` en P2 **con la máquina de Red Bull en el cuadro** y revisar que el toro no salga como cono (si sale, subir el umbral). Repetir dentro del aula con `--perfil adentro` mirando P4. Ctrl+C.
+
+**4b. ArUco y obstáculos en el aula (5 min).**
+- ArUco: con `ver_camara.py --perfil adentro` mirando el marcador de la pared, el visor debe dibujarlo con **ID 1** (el programa acepta solo el 1). Medir con regla el lado del cuadro negro: debe ser 10 cm (`ARUCO_LADO_M`); si no, avisar.
+- Obstáculos: `python3 diagnostico.py monitor`, poner una caja de la prueba a 0.5 m al frente y después a 45° a cada lado. El TF-Luna (haz a 15.6 cm del piso) y los Sharp tienen que marcarla. Si una caja baja (15–20 cm) no aparece, pedir al profesor obstáculos más altos (~25 cm o más; la altura se ajusta por equipo). Si no se puede, el IR frontal del firmware frena el avance, pero cerca de la puerta la navegación lo ignora y el robot sale por atasco (ESCAPAR).
 
 **5. Odometría en el concreto de afuera** (recta libre de 2.5 m y espacio para girar): `python3 robot_total.py calibrar --piso afuera --vel 0.30`. Marcar con cinta y responder lo que pide: distancias **en cm** (número solo, p. ej. `201.5`; también sirve `2.015m`), también en la validación (el 1 dic se guardó 0.01 m por escribir 1). Medir el desvío lateral al final del avance (Afuera lo compensa; hoy está sin medir). Guardar. Si sobra tiempo, `--piso aula` en el piso del aula (Adentro lo usa al entrar).
 
@@ -59,7 +63,7 @@ tail -f arranque.log      # opcional; Ctrl+C sale del tail, el robot sigue esper
 
 **Si algo falla en el sitio:**
 - Para afuera sin motivo (TF-Luna con sol): agregar `--sin-obstaculos`. Afuera no hay obstáculos; pierde también el centrado en marcha y el retroceso cuando se pasa de una puerta.
-- Toma un ArUco falso: `--adentro "--aruco-id 1"`, si el marcador de la prueba es el ID 1. Comprobarlo en `ver_camara.py`, que dibuja el ID.
+- No reconoce el ArUco (acepta solo el ID 1, el de la foto de la pared): `--adentro "--aruco-id -1"` acepta cualquiera (con riesgo de falsos, como los "id 0" del 1 dic).
 - Adentro se traba en ALINEAR o REUBICAR: `--adentro "--sin-reubicar"`. Último recurso: `--holonomico`, pero el robot no se desplaza de lado.
 - El FOV (60°) se deja como está: las distancias y las puertas salen bien en todas las corridas del 1 dic.
 
@@ -286,6 +290,8 @@ Después de cada prueba o cambio:
 Lo más reciente arriba.
 
 ### 1 dic 2026
+
+- **23:20 — ArUco ID 1 por defecto y verificaciones en el sitio.** Foto del marcador en la pared de F3-03: ID 1. `adentro --aruco-id` pasa de -1 (cualquiera) a **1**; el simulador dibuja el ID 1. Secuencia del día, paso 4b: confirmar el ID y el lado de 10 cm del marcador, y comprobar con `diagnostico.py monitor` que el TF-Luna (haz a 15.6 cm) y los Sharp ven las cajas de prueba (15–20 cm de alto, puestas justo antes de las puertas); calibrar el color de afuera con la máquina de Red Bull en el cuadro. Las medidas de la pizarra son del edificio (pasillo 1.90 m, aula 9.80 m de largo) y no de los conos: no reemplazan medir los tramos ni se pasaron a `mapa.py` (Adentro usa el croquis solo como guía). 153 pruebas.
 
 - **22:30 — Corridas 211159/211408/211745 (aula simulada, `total --tramos 1.7 --giros ""`), revisión de Afuera, arranque con botón, limpieza y merge a `main`.**
   Corridas: Adentro sin lateral funcionó (`vy` = 0 en todo `nav.csv`, la pose se mueve en cada maniobra); P4 y P5 cruzadas en las tres con ≤ 0.08 m de lateral; desvíos de 0.12–0.13 m y de vuelta directo a la puerta; REUBICAR recuperó la puerta en 4 de 5 veces (15–19 cuadros desde 1.3 m). Problemas: (a) **ArUco falsos** "id 0" (foto de 50.62 s en 211745: escalera y cono, sin marcador) movieron P5 esperada 4.8 m y causaron descartes y dos REUBICAR; (b) un punto suelto tras el giro inicial mandó AVANZAR_B a ESCAPAR (211159); (c) ALINEAR tarda 8–10 s (girar-avanzar-girar, a veces dos pasadas); (d) al final siguió un celular que se movía 3.5 m (correcto: la cámara lo seguía viendo).

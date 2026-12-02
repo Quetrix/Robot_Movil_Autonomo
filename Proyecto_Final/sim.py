@@ -257,7 +257,7 @@ class VisionSim:
             lx, ly = a_local(cam, (mapa.FIN[0], 0.0))
             if 0.2 < math.hypot(lx, ly) < 2.5 and abs(math.atan2(ly, lx)) < self.fov / 2:
                 n = a_local((0, 0, m.th), (0.0, 1.0))       # normal del marcador (+y mundo) en marco robot
-                aruco = {"dic": "sim", "id": 7, "x": lx + G.CAMARA_X_MM / 1000, "y": ly, "z": 0.1,
+                aruco = {"dic": "sim", "id": 1, "x": lx + G.CAMARA_X_MM / 1000, "y": ly, "z": 0.1,
                          "normal": [n[0], n[1], 0.0], "arriba": [0, 0, 1]}
             self.resultado = {"t": time.monotonic(), "conos": conos, "puerta": buscar_puerta(conos), "aruco": aruco}
             time.sleep(1 / 15)
