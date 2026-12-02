@@ -425,6 +425,50 @@ class TestAdentro(unittest.TestCase):
         ad.paso()
         self.assertEqual(f.cmd, (0.0, 0.0, 0.0))                    # en FIN queda quieto
 
+    def test_estaciona_de_frente_al_aruco(self):
+        """Marcador en una pared en x = 2 (normal hacia -x). Robot corrido 0.35 m y torcido: termina centrado
+        frente al marcador y de frente a la pared, sin pedir lateral."""
+        f, ad = nuevo(pose=(0.5, 0.35, 0.3))
+        ad.anclar_mapa(f.pose_odom())
+        ad.k, ad._psi_giro, ad._armado_antes = 2, 0.0, True
+        ad.marcador = {"c": (2.0, 0.0), "t": time.monotonic()}
+        ad._a_ir_aruco(f.pose_odom())
+        vys, estacionar = [], False
+        for _ in range(1500):
+            ahora = time.monotonic()
+            ad.marcador["t"] = ahora
+            ad._aruco_normales = [(ahora, math.pi)] * 6           # la camara ve la normal del marcador
+            x, y, th = f.pose
+            f.tf = max(0.0, (2.0 - 0.05 - x) / max(0.2, math.cos(th)))
+            ad.paso()
+            vys.append(f.cmd[1])
+            estacionar = estacionar or ad._est is not None
+            if ad.estado == "FIN":
+                break
+            f.mover()
+            time.sleep(0.002)
+        self.assertTrue(estacionar)
+        self.assertEqual(ad.estado, "FIN")
+        self.assertLess(abs(f.pose[1]), 0.07)                         # centrado frente al marcador
+        self.assertLess(abs(math.degrees(f.pose[2])), 8)              # de frente a la pared
+        self.assertTrue(all(abs(v) < 1e-9 for v in vys))
+
+    def test_sin_normal_se_acerca_como_antes(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0))
+        ad.anclar_mapa(f.pose_odom())
+        ad.k, ad._psi_giro, ad._armado_antes = 2, 0.0, True
+        ad.marcador = {"c": (2.0, 0.0), "t": time.monotonic()}
+        ad._a_ir_aruco(f.pose_odom())
+        for _ in range(400):
+            ad.marcador["t"] = time.monotonic()
+            f.tf = max(0.0, 2.0 - 0.05 - f.pose[0])
+            ad.paso()
+            if ad.estado == "FIN":
+                break
+            f.mover()
+        self.assertEqual(ad.estado, "FIN")
+        self.assertIsNone(ad._est)
+
     def test_ir_aruco_sin_tf_para_por_camara(self):
         f, ad = nuevo(pose=(0.0, 0.0, 0.0))
         ad.anclar_mapa(f.pose_odom())

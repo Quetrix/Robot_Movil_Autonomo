@@ -1,6 +1,6 @@
 # Estado del robot — documento de traspaso
 
-**Última actualización:** 1 dic 2026, 22:30 (todo en `main`; [secuencia del día de la prueba](#secuencia-del-día-de-la-prueba-2-dic-f3-03); arranque con botón con `arrancar.sh`). Traspaso de la noche: [`TRASPASO_1DIC.md`](TRASPASO_1DIC.md) (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
+**Última actualización:** 2 dic 2026, 10:20 (estacionar frente al ArUco); antes 1 dic 22:30 (todo en `main`; [secuencia del día de la prueba](#secuencia-del-día-de-la-prueba-2-dic-f3-03); arranque con botón con `arrancar.sh`). Traspaso de la noche: [`TRASPASO_1DIC.md`](TRASPASO_1DIC.md) (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
 
 Este archivo es el punto de partida para cualquiera del equipo que trabaje con el robot. Dice qué funciona, qué falta, cómo conectarse y qué cuidar. **Cada prueba o cambio se anota aquí** (ver [cómo mantenerlo](#cómo-mantener-este-documento)). El paso a paso de cada prueba está en [`Proyecto_Final/GUIA_PRUEBAS.md`](Proyecto_Final/GUIA_PRUEBAS.md); la arquitectura, el protocolo y el pinout, en [`Proyecto_Final/README.md`](Proyecto_Final/README.md).
 
@@ -288,6 +288,10 @@ Después de cada prueba o cambio:
 ## Bitácora de pruebas
 
 Lo más reciente arriba.
+
+### 2 dic 2026
+
+- **10:20 — Estacionar frente al ArUco y no cruzar torcido.** Corridas en el sitio: 093725 (afuera completo; P3 oscura con exposición fija), 094929 (obstáculo bajo y robot levantado a mano: cruzó una P4 fantasma por memoria), 100447 (recorrido completo en 158 s; ALINEAR de P4 venció el tope y cruzó a −48°). Cambios en `adentro.py`: (1) IR_ARUCO, a menos de `--d-estacionar` 1.6 m y con la normal del marcador estable (≥ 5 lecturas, dispersión < ~25°), **estaciona como con las puertas**: punto a `--d-estacionar-punto` 0.75 m sobre la normal, gira de frente a la pared y avanza recto corrigiendo el lateral con el rumbo hasta el paro del TF-Luna (tope `--estacionar-max-s` 12 s; `--sin-estacionar` = lo anterior; sin normal confiable se acerca como antes). (2) ALINEAR no pasa a ATRAVESAR con más de 20° respecto de la normal: gira a la normal y vuelve a mirar (máx. 2 veces). Sim: termina a 1 cm del eje del marcador y a −90° exactos. 155 pruebas. Para avanzar 1 m más tras P3 (sillas): `--tramos 3.5,6.3,2.7 --tras-puerta ",1.96,1.4" --giro-inicial 65` (65 ESTIMADO con lo visto en 100447: P4 a 3.84 m y −23° tras girar 72).
 
 ### 1 dic 2026
 

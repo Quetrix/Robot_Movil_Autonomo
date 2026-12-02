@@ -86,6 +86,8 @@ class Adentro(EA.Explorador):
         self._n0 = 0
         self._tf_n = 0
         self._tf_fijo = False
+        self._est = None                   # estacionar frente al ArUco (sub-fase de IR_ARUCO)
+        self._aruco_normales = []          # (t, angulo odom de la normal del marcador hacia el cuarto)
         self._psi_giro = None
         self.fin = None                    # motivo del FIN
         self.descartes = 0
@@ -213,6 +215,13 @@ class Adentro(EA.Explorador):
             if self.marcador is not None:
                 self.reg.evento("ADENTRO ArUco reubicado %.2f m (confirmado)" % math.dist(c, self.marcador["c"]))
                 self.marcador = None
+        nm = m.get("normal")
+        if nm and math.hypot(nm[0], nm[1]) > 0.5:
+            # normal del marcador (hacia la camara) en odom; solo si de verdad mira hacia el robot
+            a_n = math.atan2(nm[1], nm[0])
+            if math.cos(a_n - math.atan2(-m["y"], -m["x"])) > 0.3:
+                self._aruco_normales = [(t, a) for t, a in self._aruco_normales if ahora - t < 3.0][-20:] + \
+                    [(ahora, envolver(pose[2] + a_n))]
         if self.marcador is None:
             self.reg.evento("ADENTRO ArUco id %s visto a %.2f m (objetivo %s)" % (m.get("id"), math.hypot(m["x"], m["y"]),
                                                                                    self._objetivo()))
@@ -831,6 +840,12 @@ class Adentro(EA.Explorador):
             al.update(sub="mover", t=ahora, vueltas=al["vueltas"] + 1)
             self.nota = "vista de cerca: corrijo otra vez"
             return
+        # nunca cruzar torcido (2 dic 100447: cruzo P4 a -48 grados al vencer el tope): girar a la normal y mirar
+        if not self.a.holonomico and abs(rel) > math.radians(20) and al.get("reorientado", 0) < 2:
+            al["reorientado"] = al.get("reorientado", 0) + 1
+            al.update(sub="orientar", t=ahora)
+            self.nota = "torcido %+.0f grados: giro a la normal antes de cruzar" % math.degrees(rel)
+            return
         # compuerta: no cruzar sin haber visto la puerta ni muy corrido (empujaba el cono de P5)
         if self.a.reubicar and self._reubicaciones < self.a.reubicar_max:
             if not al["obs"]:
@@ -973,6 +988,7 @@ class Adentro(EA.Explorador):
     def _a_ir_aruco(self, pose, motivo=""):
         self.puerta, self.cono = None, None
         self._tf_n = 0
+        self._est = None
         return self.cambiar("IR_ARUCO", motivo)
 
     def _ir_aruco(self, ahora, pose, puertas, hubo):
@@ -991,6 +1007,14 @@ class Adentro(EA.Explorador):
             return self._a_fin("TF-Luna %.2f m (ArUco a %.2f m por camara)" % (tf, d))
         if tf is None and d < self.a.paro_aruco + 0.05 and ahora - m["t"] < 0.5:
             return self._a_fin("sin TF-Luna: ArUco a %.2f m por camara" % d)
+        if self._est is None and not self.a.holonomico and self.a.estacionar and d < self.a.d_estacionar:
+            un = self._normal_aruco()
+            if un is not None:
+                self._est = {"sub": "punto", "t0": ahora, "u": envolver(un + math.pi), "inicio": ahora}
+                self.reg.evento("ADENTRO estaciono frente al ArUco (a %.2f m; pared a %+.0f grados del rumbo)" % (
+                    d, math.degrees(envolver(self._est["u"] - pose[2]))))
+        if self._est is not None:
+            return self._estacionar(ahora, pose, m, tf)
         if abs(rel) > math.radians(30):                    # primero de frente al marcador
             self.cmd = (0.0, 0.0, math.copysign(self.a.w_giro, rel))
             self.nota = "girando al ArUco %+.0f grados" % math.degrees(rel)
@@ -1003,6 +1027,74 @@ class Adentro(EA.Explorador):
         else:
             self.cmd = (v, 0.0, CP.saturar(self.a.k_rumbo * rel, config.W_MAX))
         self.nota = "ArUco a %.2f m, %+.0f grados, TF %s" % (d, math.degrees(rel), "%.2f" % tf if tf else "-")
+
+    def _normal_aruco(self):
+        """Promedio circular de las normales recientes del marcador (odom), o None si son pocas o dispersas."""
+        ns = [a for _, a in self._aruco_normales]
+        if len(ns) < 5:
+            return None
+        sx, sy = sum(math.cos(a) for a in ns), sum(math.sin(a) for a in ns)
+        if math.hypot(sx, sy) / len(ns) < 0.9:                # mas de ~25 grados de dispersion: no le creo
+            return None
+        return math.atan2(sy, sx)
+
+    def _estacionar(self, ahora, pose, m, tf):
+        """Como ALINEAR con las puertas, pero frente al marcador: punto --d-estacionar-punto delante del
+        marcador sobre su normal (girar, avanzar o retroceder), girar de frente a la pared y avanzar recto
+        corrigiendo el lateral con el rumbo hasta que el TF-Luna marque --paro-aruco (FIN, arriba)."""
+        e = self._est
+        un = self._normal_aruco()
+        if un is not None:                                 # se afina mientras lo sigue viendo
+            e["u"] = envolver(e["u"] + 0.2 * envolver(un + math.pi - e["u"]))
+        u = e["u"]
+        ux, uy = math.cos(u), math.sin(u)
+        dx, dy = pose[0] - m["c"][0], pose[1] - m["c"][1]
+        prof = -(dx * ux + dy * uy)                        # distancia al marcador por la normal
+        lateral = -dx * uy + dy * ux
+        err = envolver(u - pose[2])
+        t = ahora - e["t0"]
+        if ahora - e["inicio"] > self.a.estacionar_max_s and e["sub"] != "final":
+            e.update(sub="final", t0=ahora)
+            self.reg.evento("ADENTRO estacionar: tope %.0f s, voy de frente (lateral %+.2f m)" % (self.a.estacionar_max_s, lateral))
+        if e["sub"] == "punto":
+            dp = self.a.d_estacionar_punto
+            punto = (m["c"][0] - dp * ux, m["c"][1] - dp * uy)
+            ex, ey = a_local(pose, punto)
+            if abs(lateral) <= self.a.tol_lateral or math.hypot(ex, ey) < 0.06 or t > 6.0:
+                e.update(sub="orientar", t0=ahora)
+                return
+            b = math.atan2(ey, ex)
+            if abs(b) > math.radians(110):                 # el punto quedo atras: de espaldas hacia el
+                bb = envolver(b + math.pi)
+                self.cmd = (0.0, 0.0, self._w(bb)) if abs(bb) > math.radians(25) else \
+                    (-self.a.v_alinear_min, 0.0, CP.saturar(self.a.k_rumbo * bb, 1.5))
+            elif abs(b) > math.radians(25):
+                self.cmd = (0.0, 0.0, self._w(b))
+            else:
+                if math.hypot(*a_local(pose, m["c"])) > self.a.d_fijar_tf and self._bloqueado(pose, 0.0):
+                    return
+                self.cmd = (self.a.v_alinear_min, 0.0, CP.saturar(self.a.k_rumbo * b, 1.5))
+            self.nota = "ArUco: al punto de estacionar (%.2f m), lateral %+.2f" % (math.hypot(ex, ey), lateral)
+            return
+        if e["sub"] == "orientar":
+            if abs(err) < math.radians(5) or t > 3.0:
+                if abs(lateral) > 2 * self.a.tol_lateral and e.get("pasadas", 0) < 1 and prof > self.a.paro_aruco + 0.35:
+                    e.update(sub="punto", t0=ahora, pasadas=e.get("pasadas", 0) + 1)
+                    return
+                e.update(sub="final", t0=ahora)
+                return
+            self.cmd = (0.0, 0.0, self._w(err))
+            self.nota = "ArUco: de frente a la pared %+.0f grados (lateral %+.2f)" % (math.degrees(err), lateral)
+            return
+        # final: recto hacia la pared, corrigiendo el lateral con el rumbo
+        corr = CP.saturar(math.atan2(-lateral, 0.4), math.radians(12)) if abs(lateral) > 0.02 else 0.0
+        rel_f = envolver(u + corr - pose[2])
+        if abs(rel_f) > math.radians(20):
+            self.cmd = (0.0, 0.0, self._w(rel_f))
+        else:
+            v = max(self.a.v_alinear_min, min(0.22, self.a.k_pos * (prof - self.a.paro_aruco)))
+            self.cmd = (v, 0.0, CP.saturar(self.a.k_rumbo * rel_f, 1.0))
+        self.nota = "ArUco: de frente, lateral %+.2f m, TF %s" % (lateral, "%.2f" % tf if tf else "-")
 
     def _a_fin(self, motivo):
         self.fin = motivo
@@ -1125,6 +1217,11 @@ def opciones(p):
     h.add_argument("--desvio-max", type=float, default=0.70, help="desvio: avance maximo por el rumbo libre antes de volver, m")
     h.add_argument("--v-desvio", type=float, default=0.25, help="desvio: velocidad, m/s")
     h.add_argument("--d-atras-desvio", type=float, default=0.15, help="desvio sin rumbo libre: retrocede esto y vuelve a elegir, m")
+    h.add_argument("--sin-estacionar", dest="estacionar", action="store_false",
+                   help="al final solo se acerca al ArUco (sin alinearse de frente como con las puertas)")
+    h.add_argument("--d-estacionar", type=float, default=1.6, help="ArUco a menos de esto: empieza a estacionar, m")
+    h.add_argument("--d-estacionar-punto", type=float, default=0.75, help="estacionar: punto sobre la normal del marcador, m")
+    h.add_argument("--estacionar-max-s", type=float, default=12.0, help="estacionar: tope para alinearse; despues va de frente, s")
     h.add_argument("--sin-reubicar", dest="reubicar", action="store_false",
                    help="no retrocede a mirar cuando pierde la puerta de cerca y cruza aunque ALINEAR no la vea")
     h.add_argument("--d-reubicar", type=float, default=1.3, help="REUBICAR: retrocede hasta esta distancia del centro, m")
