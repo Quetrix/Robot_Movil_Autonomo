@@ -184,7 +184,7 @@ class TestAfuera(unittest.TestCase):
 
     def test_recorre_los_estados_y_termina(self):
         m = Mundo([P1, P2])
-        af, estados = correr(m, args(tramos="3.0,2.0", giros="-90"))
+        af, estados = correr(m, args(tramos="3.0,2.0", giros="-90", alinear_giro=""))
         self.assertEqual(af.estado, "ADENTRO")
         for e in ("MIRAR", "AVANZAR", "GIRO", "VERIFICAR"):
             self.assertIn(e, estados)
@@ -243,7 +243,7 @@ class TestAfuera(unittest.TestCase):
     def test_ancla_de_la_puerta_vista_al_verificar(self):
         """La puerta del tramo 2 se ve al verificar tras el giro: el ancla vale para ese tramo."""
         m = Mundo([P1, (3.0, -2.5, -math.pi / 2)], escala=0.05)
-        correr(m, args(tramos="3.0,3.3", giros="-90", tras_puerta=",0.5"))
+        correr(m, args(tramos="3.0,3.3", giros="-90", tras_puerta=",0.5", alinear_giro=""))
         self.assertAlmostEqual(m.real[1], -3.0, delta=0.1)
 
     def test_ancla_acotada(self):
@@ -260,7 +260,7 @@ class TestAfuera(unittest.TestCase):
     def test_barrido_tras_el_giro_si_no_ve_la_puerta(self):
         """Tras el giro no hay nada al frente: barre (+-30, +-55), vuelve al rumbo y sigue el tramo."""
         m = Mundo([P1])
-        af, estados = correr(m, args(tramos="3.0,2.0", giros="-90"))
+        af, estados = correr(m, args(tramos="3.0,2.0", giros="-90", alinear_giro=""))
         self.assertIn("BARRIDO", estados)
         self.assertEqual(af.estado, "ADENTRO")
         self.assertAlmostEqual(m.real[0], 3.0, delta=0.12)        # el barrido no lo saco de la recta
@@ -408,6 +408,48 @@ class TestAfuera(unittest.TestCase):
         self.assertAlmostEqual(math.degrees(th_normal - m2.real[2]), 8, delta=2.5)   # giro 8 grados menos de verdad
         self.assertAlmostEqual(af2.psi, math.radians(90), delta=0.01)                 # la recta sigue a 90
         self.assertGreater(m2.real[1], 0.8)                                            # y el tramo 2 avanzo hacia +y
+
+    # --- ALINEAR con la ultima puerta (2 dic: P3 a ~0.9 m tras el giro, el robot gira de mas y ve solo el cono izquierdo)
+    def _p3_cerca(self, **kw):
+        """Tramo 1 de 2 m al este, giro 90 izquierda que de verdad gira 15 de mas (la odometria no lo ve), y la
+        puerta final 0.9 m al norte y 0.25 m a la derecha del punto de giro: tras girar solo se ve el cono izquierdo."""
+        m = Mundo([(2.25, 0.9, math.pi / 2)])
+        base = dict(tramos="2.0,1.6", giros="90", ajuste_giros="15", tras_puerta=",0.6")
+        base.update(kw)
+        af, estados = correr(m, args(**base))
+        return m, af, estados
+
+    def test_ruta_alinea_tras_el_ultimo_giro(self):
+        pasos = AF.ruta(alinear=[-1])
+        self.assertEqual([p.get("alinear") for p in pasos if p["tipo"] == "verificar"], [False, True])
+
+    def test_alinear_con_un_solo_cono_cruza_por_el_centro(self):
+        m, af, estados = self._p3_cerca()
+        self.assertIn("ALINEAR", estados)
+        self.assertEqual(af.estado, "ADENTRO")
+        self.assertEqual(m.choques, 0)
+        self.assertLess(m.minimos[0], 0.10)
+        self.assertGreater(m.real[1], 1.2)                   # entro: termino pasando la puerta
+
+    def test_sin_alinear_pasa_mas_lejos_del_centro(self):
+        m, _, _ = self._p3_cerca()
+        m0, _, estados = self._p3_cerca(alinear_giro="")
+        self.assertNotIn("ALINEAR", estados)
+        self.assertLess(m.minimos[0], m0.minimos[0])
+
+    def test_alinear_retrocede_poco(self):
+        m = Mundo([(2.25, 0.9, math.pi / 2)])
+        af = AF.Afuera(m, m, m, m, m, args(tramos="2.0,1.6", giros="90", ajuste_giros="15"))
+        af.verboso = False
+        y_min = 9.0
+        for _ in range(8000):
+            af.paso()
+            if af.estado == "ADENTRO":
+                break
+            if af.estado == "ALINEAR":
+                y_min = min(y_min, m.real[1])
+            m.avanzar()
+        self.assertGreater(y_min, -0.6)                     # nunca mas de ~0.5 m atras del punto de giro
 
     def test_reintentos_limitados(self):
         m, af = self._afuera_en_tramo((2.3, 0.4, 0.0), (2.0, 0.0), reintentos=0)
