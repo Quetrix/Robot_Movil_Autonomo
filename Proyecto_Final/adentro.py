@@ -309,7 +309,8 @@ class Adentro(EA.Explorador):
             self.a.d_explorar = self.a.avance_inicial          # el primer avance es corto
         # el obstaculo al explorar tambien pide --obst-n lecturas seguidas (1 dic, 211159: un punto suelto
         # justo tras el giro inicial lo mando a ESCAPAR)
-        if self._sigue_linea and self._linea is not None and self.k == 1:
+        if self._sigue_linea and self._linea is not None and self.k == 1 \
+                and self.odom.recorrido >= getattr(self, "_linea_pausa", 0.0):
             # tras P4 (2 dic 12:58): vuelve suave a la recta de salida de P4 (alli esta P5) tras cada desvio
             (lx0, ly0), psi = self._linea
             lat = -math.sin(psi) * (pose[0] - lx0) + math.cos(psi) * (pose[1] - ly0)
@@ -322,7 +323,7 @@ class Adentro(EA.Explorador):
             # rumbo libre de la falda, lo pasa y sigue explorando por el mismo rumbo
             if abs(envolver(self._yaw_av - pose[2])) < math.radians(30):
                 self._meta_av = (pose[0] + 2.0 * math.cos(self._yaw_av), pose[1] + 2.0 * math.sin(self._yaw_av))
-                if self.a.desvio_explorar and self._bloqueado(pose, 0.0):
+                if self.a.desvio_explorar and self.k >= 1 and self._bloqueado(pose, 0.0):
                     return
             libre = self._libre(pose, 0.0)
             self._av_obst = getattr(self, "_av_obst", 0) + 1 if libre < self.a.d_obst else 0
@@ -457,7 +458,7 @@ class Adentro(EA.Explorador):
     # tras girar en el sitio la falda decia "9.99 m libres" hacia ella y el robot volvia a apuntarle (2 dic
     # 123815). Al confirmar un obstaculo se guardan sus puntos (en odom) --mem-obst-s segundos.
     def _recordar_obstaculo(self, pose, direccion, libre):
-        if self.a.mem_obst_s <= 0:
+        if self.a.mem_obst_s <= 0 or self.k < 1:          # solo despues de P4 (antes funcionaba: no se toca)
             return
         ahora = time.monotonic()
         nuevos = []
@@ -794,7 +795,7 @@ class Adentro(EA.Explorador):
             mx, my = a_local(pose, meta)
             b = math.atan2(my, mx)
         opciones = []
-        pref = {"der": -1, "izq": 1}.get(self.a.lado_desvio, 0)
+        pref = {"der": -1, "izq": 1}.get(self.a.lado_desvio, 0) if self.k >= 1 else 0
         for off in (20, 35, 50, 65):
             for lado in (1, -1):
                 d = b + lado * math.radians(off)
@@ -820,6 +821,19 @@ class Adentro(EA.Explorador):
         if ev is None:
             ev = self._ev = {"fase": "elegir", "atras": 0, "t0": ahora, "r0": self.odom.recorrido}
         t, hecho = ahora - ev["t0"], self.odom.recorrido - ev["r0"]
+        if ev["fase"] == "elegir" and self._puede_lateral() and not ev.get("lat_hecho"):
+            ev["lat_hecho"] = True
+            der, izq = self._libre(pose, -math.pi / 2), self._libre(pose, math.pi / 2)
+            lado = -1 if der >= 0.40 else (1 if izq >= 0.40 else 0)
+            if lado and self.a.lado_desvio == "izq" and izq >= 0.40:
+                lado = 1
+            if lado:
+                ev.update(fase="lado", lado=lado, t0=ahora, p0=pose[:2], th0=pose[2], libre_en=None)
+                self.reg.evento("ADENTRO desvio LATERAL a la %s (PWM %d; libre der %.2f, izq %.2f)" % (
+                    "derecha" if lado < 0 else "izquierda", self.a.pwm_lateral, min(der, 9.99), min(izq, 9.99)))
+                return
+        if ev["fase"] == "lado":
+            return self._desvio_lateral(ahora, pose, ev)
         if ev["fase"] == "elegir":
             ev["elegidos"] = ev.get("elegidos", 0) + 1
             r = self._rumbo_desvio(pose) if ev["elegidos"] <= 3 else None     # 3 rumbos sin avanzar: atras
@@ -869,6 +883,46 @@ class Adentro(EA.Explorador):
             return self._fin_desvio(pose, "%.2f m de desvio" % hecho)
         self.cmd = (self.a.v_desvio, 0.0, CP.saturar(self.a.k_rumbo * err, 1.5))
         self.nota = "desvio: %.2f / %.2f m, frente %.2f m" % (hecho, self.a.desvio_max, min(frente, 9.99))
+
+    # ------------------------------------------------------------ lateral en lazo abierto (despues de P4)
+    # 2 dic 13:05: con PWM directo a 255 (recorrido_manual.py, potencia 9) el robot SI se desplaza de lado; con el
+    # PI (comando V) no, porque I_TERM_MAX deja la rueda trabada en ~210. Sin tocar el firmware: el desvio de lado
+    # manda el comando P (PWM directo) con la mezcla mecanum y corrige el rumbo con la misma mezcla.
+    def _puede_lateral(self):
+        return self.a.lateral_p4 and self.k == 1 and not self.a.holonomico     # solo entre P4 y P5
+
+    def _pwm_mezcla(self, vx, vy, wz):
+        w = [vx - vy - wz, vx + vy + wz, vx + vy - wz, vx - vy + wz]
+        m = max(abs(v) for v in w)
+        return [0, 0, 0, 0] if m < 1e-9 else [int(round(self.a.pwm_lateral * v / m)) for v in w]
+
+    def _desvio_lateral(self, ahora, pose, ev):
+        """De lado hasta que el frente queda libre (+ margen); el rumbo se mantiene. Si no se mueve, desvio normal."""
+        movido = math.dist(pose[:2], ev["p0"])
+        t = ahora - ev["t0"]
+        frente = self._libre(pose, 0.0)
+        if t > 1.2 and movido < 0.03:                      # no arranco de lado: desvio diferencial de siempre
+            self.reg.evento("ADENTRO desvio lateral: no se movio; giro y avanzo como antes")
+            ev.update(fase="elegir", t0=ahora, r0=self.odom.recorrido)
+            return
+        if self._libre(pose, ev["lado"] * math.pi / 2) < 0.12:
+            self.reg.evento("ADENTRO desvio lateral: tapado de ese lado tras %.2f m" % movido)
+            ev.update(fase="elegir", t0=ahora, r0=self.odom.recorrido)
+            return
+        if frente >= self.a.d_obst + 0.30 and movido >= 0.10:
+            if ev["libre_en"] is None:
+                ev["libre_en"] = movido
+            if movido >= ev["libre_en"] + self.a.margen_lateral:
+                self._linea_pausa = self.odom.recorrido + 0.8      # no volver a la recta hasta pasar el obstaculo
+                return self._fin_desvio(pose, "de lado %.2f m, frente libre" % movido)
+        elif movido >= self.a.lateral_max_p4 or t > 5.0:
+            self.reg.evento("ADENTRO desvio lateral: %.2f m sin liberar el frente; giro y avanzo" % movido)
+            ev.update(fase="elegir", t0=ahora, r0=self.odom.recorrido)
+            return
+        err = envolver(ev["th0"] - pose[2])
+        self._pwm = self._pwm_mezcla(0.0, float(ev["lado"]), CP.saturar(1.5 * err, 0.35))
+        self.cmd = (0.0, 0.0, 0.0)
+        self.nota = "desvio de lado %s %.2f m, frente %.2f m" % ("der" if ev["lado"] < 0 else "izq", movido, min(frente, 9.99))
 
     def _fin_desvio(self, pose, motivo):
         self._ev = None
@@ -1305,6 +1359,7 @@ class Adentro(EA.Explorador):
         if hubo:
             self._aruco(pose)
         self.cmd = (0.0, 0.0, 0.0)
+        self._pwm = None
         if armado and self.estado not in ("ESPERA", "FIN"):
             self._puerta_cruzada(pose)
             if self.k >= 2 and self.estado in ("BUSCAR", "BARRIDO", "AVANZAR", "AVANZAR_B") and self.marcador is not None \
@@ -1320,7 +1375,10 @@ class Adentro(EA.Explorador):
         self.cmd = EA.presupuesto(*self.cmd)
         self._wz_prev = self.cmd[2]
         if armado:
-            self.loco.velocidad(*self.cmd)
+            if self._pwm is not None and self.estado == "EVITAR":   # lateral en lazo abierto (comando P)
+                self.loco.enviar("P", *self._pwm)
+            else:
+                self.loco.velocidad(*self.cmd)
         return self.cmd
 
     def _sin_lateral(self, cmd):
@@ -1402,6 +1460,11 @@ def opciones(p):
     h.add_argument("--castigo-lado", type=float, default=30.0,
                    help="desvio: grados de mas que 'cuesta' el lado no preferido (30: a la izquierda solo si a la derecha "
                         "hay que desviarse 35 grados mas o no hay espacio)")
+    h.add_argument("--sin-lateral-p4", dest="lateral_p4", action="store_false",
+                   help="despues de P4 el desvio NO se desplaza de lado (solo gira y avanza, como antes)")
+    h.add_argument("--pwm-lateral", type=int, default=255, help="desvio lateral: PWM directo de la rueda mas exigida (255 = potencia 9)")
+    h.add_argument("--margen-lateral", type=float, default=0.10, help="desvio lateral: sigue de lado esto mas tras ver el frente libre, m")
+    h.add_argument("--lateral-max-p4", type=float, default=0.8, help="desvio lateral: maximo de lado, m")
     h.add_argument("--sin-linea-p5", dest="linea_p5", action="store_false",
                    help="tras P4 no recuerda la recta hacia P5 (solo el rumbo, como antes del 2 dic 13:30)")
     h.add_argument("--d-vuelta-linea", type=float, default=1.2, help="tras P4: vuelve a la recta en esta distancia de avance, m")

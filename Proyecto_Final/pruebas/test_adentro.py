@@ -605,9 +605,9 @@ class TestAdentro(unittest.TestCase):
     def test_obstaculo_explorando_lo_rodea_y_sigue_por_el_mismo_rumbo(self):
         """2 dic 123815: tras P4, explorando, una caja enfrente: barria pegado a ella y giraba en el sitio sin
         salir. Ahora: desvio (sin lateral) y sigue explorando por el mismo rumbo, sin BARRIDO ni ESCAPAR."""
-        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, d_explorar=3.0)
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, d_explorar=3.0, sin_lateral_p4=True)
         ad.paso()
-        ad.inicial, ad._giro_pend = False, None
+        ad.inicial, ad._giro_pend, ad.k = False, None, 1
         ad._yaw_av, ad._r0 = 0.0, f.recorrido
         ad.cambiar("AVANZAR_B", "(prueba)")
         obst = (0.8, 0.0)
@@ -628,6 +628,7 @@ class TestAdentro(unittest.TestCase):
     def test_desvio_prefiere_la_derecha(self):
         f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True)
         ad.paso()
+        ad.k = 1
         ad._libre = lambda pose, d: 9.0                       # todo libre: elige el lado preferido
         self.assertLess(ad._rumbo_desvio(f.pose_odom())[1], 0)
         ad._libre = lambda pose, d: 0.1 if -math.radians(55) < d < 0 else 9.0   # a la derecha hay que irse a 65: izquierda 20
@@ -636,12 +637,45 @@ class TestAdentro(unittest.TestCase):
         self.assertEqual(ad._rumbo_desvio(f.pose_odom())[1], -35)
         f2, ad2 = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, lado_desvio="izq")
         ad2.paso()
+        ad2.k = 1
         ad2._libre = lambda pose, d: 9.0
         self.assertGreater(ad2._rumbo_desvio(f2.pose_odom())[1], 0)
+
+    def test_tras_p4_esquiva_de_lado_con_pwm_directo(self):
+        """2 dic 13:05: con PWM directo el robot si va de lado. Entre P4 y P5 el desvio manda P (lazo abierto):
+        se corre a la derecha hasta que el frente queda libre y sigue recto por el mismo rumbo."""
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, d_explorar=3.0)
+        enviar = f.enviar
+        def enviar_p(*a):
+            enviar(*a)
+            if a[0] == "P":                                    # mezcla mecanum -> movimiento (0.35 m/s a 255)
+                p = [v / 255.0 * 0.35 for v in a[1:]]
+                f.cmd = ((p[0] + p[1] + p[2] + p[3]) / 4, (-p[0] + p[1] + p[2] - p[3]) / 4, 0.0)
+        f.enviar = enviar_p
+        f.velocidad = lambda vx, vy, wz: setattr(f, "cmd", (vx, vy, wz))
+        ad.paso()
+        ad.inicial, ad._giro_pend, ad.k = False, None, 1
+        ad._yaw_av, ad._r0 = 0.0, f.recorrido
+        ad.cambiar("AVANZAR_B", "(prueba)")
+        obst = (0.8, 0.0)
+        def libre(pose, d):
+            ox, oy = O.a_local(pose, obst)
+            a = math.cos(d) * ox + math.sin(d) * oy
+            b = -math.sin(d) * ox + math.cos(d) * oy
+            return a - 0.1 - 0.15 if a > 0 and abs(b) < 0.28 else 9.0
+        ad._libre_real = libre
+        estados, _ = self._correr(f, ad, 1500, lambda: f.pose[0] > 1.5)
+        self.assertIn("EVITAR", estados)
+        self.assertTrue(any(e[0] == "P" for e in f.enviados))
+        self.assertGreater(f.pose[0], 1.5)                      # paso la caja
+        self.assertLess(f.pose[1], -0.25)                       # por la derecha
+        self.assertLess(abs(f.pose[2]), math.radians(10))       # sin perder el rumbo
+        self.assertTrue(any("LATERAL" in e for e in f.eventos))
 
     def test_recuerda_el_obstaculo_aunque_la_falda_lo_olvide(self):
         f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True)
         ad.paso()
+        ad.k = 1
         self.assertEqual(ad._libre_real(f.pose_odom(), 0.0), math.inf)
         ad._recordar_obstaculo(f.pose_odom(), 0.0, 0.05)      # pegado: solo el IR (sin falda)
         self.assertLess(ad._libre_real(f.pose_odom(), 0.0), 0.2)

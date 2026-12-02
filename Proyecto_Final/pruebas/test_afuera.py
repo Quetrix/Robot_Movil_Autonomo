@@ -414,7 +414,7 @@ class TestAfuera(unittest.TestCase):
         """Tramo 1 de 2 m al este, giro 90 izquierda que de verdad gira 15 de mas (la odometria no lo ve), y la
         puerta final 0.9 m al norte y 0.25 m a la derecha del punto de giro: tras girar solo se ve el cono izquierdo."""
         m = Mundo([(2.25, 0.9, math.pi / 2)])
-        base = dict(tramos="2.0,1.6", giros="90", ajuste_giros="15", tras_puerta=",0.6")
+        base = dict(tramos="2.0,1.6", giros="90", ajuste_giros="15", tras_puerta=",0.6", alinear_giro="-1")
         base.update(kw)
         af, estados = correr(m, args(**base))
         return m, af, estados
@@ -439,7 +439,7 @@ class TestAfuera(unittest.TestCase):
 
     def test_alinear_retrocede_poco(self):
         m = Mundo([(2.25, 0.9, math.pi / 2)])
-        af = AF.Afuera(m, m, m, m, m, args(tramos="2.0,1.6", giros="90", ajuste_giros="15"))
+        af = AF.Afuera(m, m, m, m, m, args(tramos="2.0,1.6", giros="90", ajuste_giros="15", alinear_giro="-1"))
         af.verboso = False
         y_min = 9.0
         for _ in range(8000):

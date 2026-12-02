@@ -1067,8 +1067,9 @@ def opciones(p):
     g.add_argument("--puerta-cerca", type=float, default=0.5, help="revisa que va a cruzar la puerta cuando esta a menos de esto, m")
     g.add_argument("--reintentos", type=int, default=2, help="retrocesos por tramo si se pasa de la puerta")
     g.add_argument("--sin-desvio", action="store_true", help="no compensar el desvio lateral de la calibracion")
-    g.add_argument("--alinear-giro", default="-1", help="tras que giros (1, 2; -1 = el ultimo) se ALINEA con la puerta "
-                   "antes de cruzarla en vez de solo verificar (vacio = nunca: como antes del 2 dic 12:30)")
+    g.add_argument("--alinear-giro", default="", help="tras que giros (1, 2; -1 = el ultimo) se ALINEA con la puerta "
+                   "antes de cruzarla en vez de solo verificar (vacio = nunca, por defecto desde el 2 dic 13:15: Afuera ya "
+                   "funcionaba con --ajuste-giros 0,-20; -1 lo prende si P3 vuelve a fallar)")
     g.add_argument("--d-alinear", type=float, default=0.75, help="ALINEAR: punto delante del centro de la puerta, m")
     g.add_argument("--d-ver", type=float, default=1.25, help="ALINEAR: sin los dos conos a la vista retrocede hasta esto de la puerta, m")
     g.add_argument("--retro-alinear-max", type=float, default=0.5, help="ALINEAR: retroceso total maximo para verla, m")
