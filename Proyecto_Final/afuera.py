@@ -175,7 +175,11 @@ class Afuera:
             return self.cambiar("AVANZAR", "tramo %d: %.2f m (cruza %s) %s" % (p["n"], p["m"], p["puerta"], motivo))
         if p["tipo"] == "giro":
             self.psi_obj = envolver(self.psi + math.radians(p["grados"]))
-            return self.cambiar("GIRO", "%s 90" % ("derecha" if p["grados"] < 0 else "izquierda"))
+            k = sum(1 for q in self.pasos[:self.i] if q["tipo"] == "giro")       # 0 = primer giro
+            aj = self.a.ajuste_giros[k] if k < len(self.a.ajuste_giros) and self.a.ajuste_giros[k] else 0.0
+            self._ajuste_giro = math.radians(aj)
+            return self.cambiar("GIRO", "%s %.0f%s" % ("derecha" if p["grados"] < 0 else "izquierda", abs(p["grados"]),
+                                                       (" (las ruedas giran %+.0f: el piso lo pasa de largo)" % aj) if aj else ""))
         self.Q = pose[:2]                                  # la recta del tramo siguiente empieza aqui
         self._volviendo = False
         if p.get("ajuste") and self.a.vistas_ajuste:       # barrido de ajuste: mira todas las vistas y corrige con cada una
@@ -624,10 +628,19 @@ class Afuera:
                                                             self.seg_fin))
 
     def _giro(self, ahora, pose):
-        err = envolver(self.psi_obj - pose[2])
+        aj = getattr(self, "_ajuste_giro", 0.0)
+        err = envolver(self.psi_obj + aj - pose[2])
         if abs(err) <= self.sobrepaso_rad or ahora - self.t_estado > 5.0:
             self.psi = self.psi_obj                        # la recta nueva sigue el rumbo planeado
-            return self._siguiente(pose, "")
+            if aj and hasattr(self.odom, "_lock"):
+                # --ajuste-giros: las ruedas giraron de menos a proposito porque en ese piso el robot gira de mas;
+                # la odometria pasa a creer que quedo en el rumbo planeado (si no, la recta lo volveria a torcer)
+                with self.odom._lock:
+                    x, y, th = self.odom.pose
+                    self.odom.pose = (x, y, envolver(th - aj))
+                self.reg.evento("AFUERA giro con ajuste %+.0f grados: rumbo de odometria corregido" % math.degrees(aj))
+            self._ajuste_giro = 0.0
+            return self._siguiente(self.odom.pose_odom() if aj else pose, "")
         self.cmd = (0.0, 0.0, math.copysign(self.a.w, err))
         self.nota = "faltan %+.0f grados" % math.degrees(err)
 
@@ -718,6 +731,9 @@ def opciones(p):
     g.add_argument("--atasco-s", type=float, default=3.0, help="sin avanzar este tiempo: empujon, s")
     g.add_argument("--tras-puerta", default="", help="por tramo: termina esto despues del centro de su puerta, m "
                    "(vacio = largo fijo; ej. 0.45,,0.6)")
+    g.add_argument("--ajuste-giros", default="", help="por giro, grados que las ruedas giran de mas (+) o de menos (-) "
+                   "SIN cambiar la direccion de la recta siguiente (a diferencia de --giros). Ej. \"0,-8\": el giro a la "
+                   "izquierda frente a P3 gira 8 grados menos porque en ese piso el robot se pasa")
     g.add_argument("--lado-tras-puerta", default="", help="por tramo: al cruzar su puerta corre la recta esto de lado, m "
                    "(+ izquierda; ej. ,-0.4, = tras P2 se aleja 0.4 m de P3 para girar con espacio)")
     g.add_argument("--ancla-max", type=float, default=0.6, help="el ancla no cambia el largo fijo mas que esto, m")
@@ -745,6 +761,8 @@ def preparar_args(a):
     a.sin_barrido_giro = [int(x) for x in str(a.sin_barrido_giro).split(",") if x.strip()]
     a.vistas_ajuste = [float(x) for x in str(a.vistas_ajuste).split(",") if x.strip()]
     a.tras_puerta = [float(x) if x.strip() else None for x in str(a.tras_puerta).split(",")] if a.tras_puerta else []
+    a.ajuste_giros = [float(x) if x.strip() else 0.0 for x in str(getattr(a, "ajuste_giros", "")).split(",")] \
+        if getattr(a, "ajuste_giros", "") else []
     a.lado_tras_puerta = [float(x) if x.strip() else None for x in str(getattr(a, "lado_tras_puerta", "")).split(",")] \
         if getattr(a, "lado_tras_puerta", "") else []
     if len(a.giros) != len(a.tramos) - 1:

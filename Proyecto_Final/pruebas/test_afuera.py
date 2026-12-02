@@ -64,6 +64,17 @@ class Mundo:
     def pose_odom(self):
         return tuple(self.odo)
 
+    # como odometria.Odometria (Afuera corrige el rumbo con --ajuste-giros)
+    _lock = __import__("threading").Lock()
+
+    @property
+    def pose(self):
+        return tuple(self.odo)
+
+    @pose.setter
+    def pose(self, p):
+        self.odo = list(p)
+
     def avanzar(self):
         vx, _, wz = self.cmd
         x, y, th = self.real
@@ -386,6 +397,17 @@ class TestAfuera(unittest.TestCase):
         af.paso()
         self.assertTrue(af._puerta_ok)
         self.assertAlmostEqual(af.lateral_robot(m.pose_odom()), 0.4, delta=0.03)   # la recta quedo 0.4 m a su derecha
+
+    def test_ajuste_giros_gira_menos_sin_torcer_la_recta(self):
+        m = Mundo([])
+        af, estados = correr(m, args(tramos="1.0,1.0", giros="90", ajuste_giros="0", sin_obstaculos=True), vision=False)
+        th_normal = m.real[2]
+        m2 = Mundo([])
+        af2, _ = correr(m2, args(tramos="1.0,1.0", giros="90", ajuste_giros="-8", sin_obstaculos=True), vision=False)
+        self.assertEqual(af2.estado, "ADENTRO")
+        self.assertAlmostEqual(math.degrees(th_normal - m2.real[2]), 8, delta=2.5)   # giro 8 grados menos de verdad
+        self.assertAlmostEqual(af2.psi, math.radians(90), delta=0.01)                 # la recta sigue a 90
+        self.assertGreater(m2.real[1], 0.8)                                            # y el tramo 2 avanzo hacia +y
 
     def test_reintentos_limitados(self):
         m, af = self._afuera_en_tramo((2.3, 0.4, 0.0), (2.0, 0.0), reintentos=0)
