@@ -66,7 +66,7 @@ import mapa
 import odometria as O
 from odometria import a_global, a_local, envolver
 
-ESTADOS_PROPIOS = ("GIRO_INICIAL", "ALINEAR", "IR_ARUCO", "REUBICAR", "PAREJA", "FIN")
+ESTADOS_PROPIOS = ("GIRO_INICIAL", "ALINEAR", "IR_ARUCO", "REUBICAR", "PAREJA", "FINAL_SHOW", "FIN")
 OBJETIVOS = ("P4", "P5", "FIN")
 
 
@@ -1352,6 +1352,8 @@ class Adentro(EA.Explorador):
                 if abs(lateral) > 2 * self.a.tol_lateral and e.get("pasadas", 0) < 1 and prof > self.a.paro_aruco + 0.35:
                     e.update(sub="punto", t0=ahora, pasadas=e.get("pasadas", 0) + 1)
                     return
+                if self.a.show:                            # final del equipo: media vuelta, de reversa y baile
+                    return self._a_show(pose, prof, tf, lateral)
                 e.update(sub="final", t0=ahora)
                 return
             self.cmd = (0.0, 0.0, self._w(err))
@@ -1366,6 +1368,58 @@ class Adentro(EA.Explorador):
             v = max(self.a.v_alinear_min, min(0.22, self.a.k_pos * (prof - self.a.paro_aruco)))
             self.cmd = (v, 0.0, CP.saturar(self.a.k_rumbo * rel_f, 1.0))
         self.nota = "ArUco: de frente, lateral %+.2f m, TF %s" % (lateral, "%.2f" % tf if tf else "-")
+
+    # ------------------------------------------------------------ FINAL_SHOW (2 dic, pedido del equipo)
+    # Alineado de frente al ArUco: media vuelta, retrocede lo que le faltaba para estacionar (queda a --paro-aruco
+    # de la pared, de espaldas), baila girando a un lado y al otro y vuelve al rumbo del centro. --sin-show = lo de antes.
+    def _a_show(self, pose, prof, tf, lateral):
+        d = (tf if tf is not None and 0.2 < tf < 2.0 else prof) - self.a.paro_aruco
+        d = max(0.0, min(1.2, d))
+        base = envolver(pose[2] + math.pi)
+        self._show = {"sub": "girar", "t0": time.monotonic(), "base": base, "d": d, "k": 0}
+        self.reg.evento("ADENTRO de frente al ArUco (lateral %+.2f m): media vuelta y %.2f m de reversa" % (lateral, d))
+        self.perc.enviar("F", 0)
+        return self.cambiar("FINAL_SHOW", "media vuelta, reversa %.2f m y baile" % d)
+
+    def _final_show(self, ahora, pose, puertas, hubo):
+        sh = self._show
+        t = ahora - sh["t0"]
+        if sh["sub"] == "girar":
+            err = envolver(sh["base"] - pose[2])
+            if abs(err) < math.radians(4) or t > 6.0:
+                sh.update(sub="reversa", t0=ahora, r0=self.odom.recorrido)
+                return
+            self.cmd = (0.0, 0.0, self._w(err))
+            self.nota = "show: media vuelta, faltan %+.0f grados" % math.degrees(err)
+            return
+        if sh["sub"] == "reversa":
+            hecho = self.odom.recorrido - sh["r0"]
+            if hecho >= sh["d"] - 0.02 or t > 8.0 or getattr(self.perc, "ir_trasero", False):
+                self.reg.evento("ADENTRO show: reversa %.2f m de %.2f; a bailar" % (hecho, sh["d"]))
+                sh.update(sub="baile", t0=ahora)
+                return
+            err = envolver(sh["base"] - pose[2])
+            self.cmd = (-self.a.v_alinear_min, 0.0, CP.saturar(self.a.k_rumbo * err, 1.0))
+            self.nota = "show: reversa %.2f / %.2f m" % (hecho, sh["d"])
+            return
+        if sh["sub"] == "baile":
+            pasos = self.a.baile_n * 2
+            if sh["k"] >= pasos:
+                sh.update(sub="centro", t0=ahora)
+                return
+            obj = envolver(sh["base"] + math.radians(self.a.baile_grados) * (1 if sh["k"] % 2 == 0 else -1))
+            err = envolver(obj - pose[2])
+            if abs(err) < math.radians(5) or t > 2.0:
+                sh.update(k=sh["k"] + 1, t0=ahora)
+                return
+            self.cmd = (0.0, 0.0, math.copysign(max(self.a.w_alinear_min, 1.5), err))
+            self.nota = "show: baile %d / %d" % (sh["k"] + 1, pasos)
+            return
+        err = envolver(sh["base"] - pose[2])                 # centro
+        if abs(err) < math.radians(4) or t > 3.0:
+            return self._a_fin("show terminado: de espaldas al ArUco, centrado")
+        self.cmd = (0.0, 0.0, self._w(err))
+        self.nota = "show: al centro %+.0f grados" % math.degrees(err)
 
     def _a_fin(self, motivo):
         self.fin = motivo
@@ -1519,6 +1573,10 @@ def opciones(p):
     h.add_argument("--d-atras-desvio", type=float, default=0.15, help="desvio sin rumbo libre: retrocede esto y vuelve a elegir, m")
     h.add_argument("--sin-estacionar", dest="estacionar", action="store_false",
                    help="al final solo se acerca al ArUco (sin alinearse de frente como con las puertas)")
+    h.add_argument("--sin-show", dest="show", action="store_false",
+                   help="al final NO hace media vuelta, reversa y baile: avanza de frente al ArUco y para (como antes)")
+    h.add_argument("--baile-n", type=int, default=3, help="show: vaivenes del baile")
+    h.add_argument("--baile-grados", type=float, default=25.0, help="show: amplitud del baile a cada lado, grados")
     h.add_argument("--d-estacionar", type=float, default=1.6, help="ArUco a menos de esto: empieza a estacionar, m")
     h.add_argument("--d-estacionar-punto", type=float, default=0.75, help="estacionar: punto sobre la normal del marcador, m")
     h.add_argument("--estacionar-max-s", type=float, default=12.0, help="estacionar: tope para alinearse; despues va de frente, s")

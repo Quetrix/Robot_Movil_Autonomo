@@ -494,7 +494,7 @@ class TestAdentro(unittest.TestCase):
     def test_estaciona_de_frente_al_aruco(self):
         """Marcador en una pared en x = 2 (normal hacia -x). Robot corrido 0.35 m y torcido: termina centrado
         frente al marcador y de frente a la pared, sin pedir lateral."""
-        f, ad = nuevo(pose=(0.5, 0.35, 0.3))
+        f, ad = nuevo(pose=(0.5, 0.35, 0.3), sin_show=True)
         ad.anclar_mapa(f.pose_odom())
         ad.k, ad._psi_giro, ad._armado_antes = 2, 0.0, True
         ad.marcador = {"c": (2.0, 0.0), "t": time.monotonic()}
@@ -518,6 +518,38 @@ class TestAdentro(unittest.TestCase):
         self.assertLess(abs(f.pose[1]), 0.07)                         # centrado frente al marcador
         self.assertLess(abs(math.degrees(f.pose[2])), 8)              # de frente a la pared
         self.assertTrue(all(abs(v) < 1e-9 for v in vys))
+
+    def test_show_final_media_vuelta_reversa_y_baile(self):
+        """Alineado frente al ArUco: media vuelta, reversa lo que faltaba (queda donde habria estacionado, de
+        espaldas), baile y vuelve al centro."""
+        f, ad = nuevo(pose=(0.5, 0.35, 0.3), baile_n=2)
+        ad.anclar_mapa(f.pose_odom())
+        ad.k, ad._psi_giro, ad._armado_antes = 2, 0.0, True
+        ad.marcador = {"c": (2.0, 0.0), "t": time.monotonic()}
+        ad._a_ir_aruco(f.pose_odom())
+        estados, ths = [], []
+        for _ in range(4000):
+            ahora = time.monotonic()
+            ad.marcador["t"] = ahora
+            ad._aruco_normales = [(ahora, math.pi)] * 6
+            x, y, th = f.pose
+            f.tf = (2.0 - 0.05 - x) / math.cos(th) if math.cos(th) > 0.2 else 9.0
+            ad.paso()
+            if not estados or estados[-1] != ad.estado:
+                estados.append(ad.estado)
+            if ad.estado == "FINAL_SHOW" and ad._show["sub"] == "baile":
+                ths.append(envolver(f.pose[2] - math.pi))
+            if ad.estado == "FIN":
+                break
+            f.mover()
+            time.sleep(0.002)
+        self.assertIn("FINAL_SHOW", estados)
+        self.assertEqual(ad.estado, "FIN")
+        self.assertAlmostEqual(f.pose[0], 1.95 - 0.30, delta=0.08)         # donde habria estacionado
+        self.assertLess(abs(f.pose[1]), 0.08)
+        self.assertLess(abs(math.degrees(envolver(f.pose[2] - math.pi))), 8)   # de espaldas a la pared
+        self.assertGreater(max(ths), math.radians(15))                      # bailo a los dos lados
+        self.assertLess(min(ths), -math.radians(15))
 
     def test_sin_normal_se_acerca_como_antes(self):
         f, ad = nuevo(pose=(0.0, 0.0, 0.0))
