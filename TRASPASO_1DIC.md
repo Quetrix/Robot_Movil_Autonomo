@@ -76,6 +76,7 @@ Cada corrida guarda `registros/<fecha_hora>/`: `eventos.txt`, `nav.csv` (20 Hz),
 - ID del ArUco: acepta cualquiera (`--aruco-id`).
 
 ## Pendientes
+0. **21:30: Adentro sin desplazamiento lateral** (EVITAR = desvío, ALINEAR diferencial, REUBICAR, compuerta de cruce, `vy`/PWM en `nav.csv`). Detalle en ESTADO.md (bitácora 21:30). Probar en el robot; `--holonomico` vuelve a lo anterior.
 1. Probar en el robot el último cambio (puerta deducida de un cono en P5).
 2. Definir `--giro-p5` (hacia dónde queda el ArUco tras P5).
 3. Corrida completa `total` en el lugar real; calibrar perfiles de color `afuera`/`adentro` allí.

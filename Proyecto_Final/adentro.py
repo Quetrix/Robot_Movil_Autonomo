@@ -37,6 +37,23 @@ ATRAVESAR, AVANZAR, AVANZAR_B, EVITAR, ESCAPAR) SIN CAMBIAR SU LOGICA, con estos
   ESQUIVE       (1 dic, noche) obstaculo: atras --d-atras (0.08 m), de lado (90, el lado mas libre) hasta
                 que al frente deja de detectarlo, recto --d-pasar (0.4 m) y BUSCAR mirando hacia lo que
                 llevaba. --esquive-viejo vuelve al de explorar_aula.
+  SIN LATERAL   (1 dic, 21 h) el robot real NO se desplaza de lado con carga (corridas 20261201_200940 y
+                30 nov: odometria quieta 4 s con vy pedido; PWM 170-214 y ruedas en 0). Por defecto todo lo de
+                Adentro es diferencial (girar + avanzar/retroceder); --holonomico vuelve a lo anterior:
+    ACERCARSE   apunta al punto de alineacion y avanza de frente (gira en el sitio si queda a > 35 grados).
+    EVITAR      desvio: obstaculo confirmado (--obst-n lecturas seguidas bajo --d-obst, o una sola bajo
+                --d-critico) -> elige el rumbo libre mas cercano al objetivo (+-20..65 grados), gira, avanza
+                hasta que el camino al objetivo queda libre (o --desvio-max) y vuelve DIRECTO a lo que hacia
+                (sin BUSCAR ni giros de 90). Sin rumbo libre: retrocede --d-atras-desvio y vuelve a elegir;
+                2 veces sin salida: ESCAPAR (gira en el sitio al lado libre; sin lateral ni reversa a ciegas).
+    ALINEAR     va al punto --d-aprox sobre la normal apuntando a el (si esta muy cerca para converger,
+                primero retrocede a --d-aprox + 0.45 m), gira a la normal, mira quieto. NO cruza sin haber
+                visto la puerta o corrido mas de --lat-max-cruce: REUBICAR (hasta --reubicar-max veces).
+    ATRAVESAR   corrige el lateral con el rumbo (persecucion a 0.6 m), no de lado.
+  REUBICAR      (1 dic, 21 h) la puerta objetivo se pierde de cerca (ACERCARSE a < --d-reubicar sin verla
+                1 s) o ALINEAR no la ve / no la centra: retrocede mirando el centro hasta --d-reubicar (1.3 m),
+                se orienta, mira quieto 1 s, corrige la puerta y vuelve a ACERCARSE. Desde lejos los dos
+                conos entran en el cuadro (FOV 60 grados: de cerca no).
   FIN           quieto.
 """
 import math
@@ -49,7 +66,7 @@ import mapa
 import odometria as O
 from odometria import a_global, a_local, envolver
 
-ESTADOS_PROPIOS = ("GIRO_INICIAL", "ALINEAR", "IR_ARUCO", "FIN")
+ESTADOS_PROPIOS = ("GIRO_INICIAL", "ALINEAR", "IR_ARUCO", "REUBICAR", "FIN")
 OBJETIVOS = ("P4", "P5", "FIN")
 
 
@@ -82,6 +99,13 @@ class Adentro(EA.Explorador):
         self._memoria_avisada = False
         self._mem = None                   # puerta objetivo confirmada (no se suelta hasta cruzarla)
         self._mem_intentos = 0
+        self._visto = 0.0                  # ultima vez que la camara vio la puerta actual (no la memoria)
+        self._reubicaciones = 0            # REUBICAR para la puerta actual
+        self._ru = None
+        self._ev = None
+        self._obst_n = 0                   # lecturas seguidas con obstaculo (filtro de EVITAR)
+        self._lado_desvio = 0              # lado del ultimo desvio (+1 izq): se repite para no zigzaguear
+        self._sin_lat_avisado = False
         cal = O.cargar_calibracion(getattr(args, "piso_adentro", "aula")) or O.cargar_calibracion("afuera") or {}
         self.sobrepaso_rad = math.radians(cal.get("sobrepaso_giro_grados", 8.0))
 
@@ -263,6 +287,8 @@ class Adentro(EA.Explorador):
         self._alineada, self._memoria_avisada = False, False
         if self._mem is None or math.dist(self._mem["c"], puerta["c"]) > 0.6:
             self._mem_intentos = 0                         # otra puerta: cuenta de reintentos nueva
+            self._reubicaciones, self._lado_desvio = 0, 0
+        self._visto = time.monotonic()
         r = super()._a_puerta(puerta, pose, motivo)
         self._mem = self.puerta
         return r
@@ -276,7 +302,7 @@ class Adentro(EA.Explorador):
         return super()._libre(pose, direccion)
 
     def _vigilar(self, ahora, pose):
-        if self.estado == "ALINEAR":                       # correcciones chicas: no es atasco (no ESCAPAR)
+        if self.estado in ("ALINEAR", "REUBICAR"):         # correcciones chicas / con tope propio: no ESCAPAR
             self._avance = (ahora, self.odom.recorrido)
             return
         return super()._vigilar(ahora, pose)
@@ -332,7 +358,125 @@ class Adentro(EA.Explorador):
                 if not self._memoria_avisada:
                     self._memoria_avisada = True
                     self.reg.evento("ADENTRO deje de ver la puerta a %.2f m: sigo hacia ella por odometria" % d_c)
-        return super()._acercarse(ahora, pose, puertas, hubo)
+        if self.a.holonomico:
+            return super()._acercarse(ahora, pose, puertas, hubo)
+        if self.cono is not None:                          # cono suelto: lo de siempre, sin lateral
+            super()._acercarse(ahora, pose, puertas, hubo)
+            if self.estado == "ACERCARSE" and self.cono is not None:
+                vx, vy, wz = self.cmd
+                self.cmd = (math.hypot(vx, vy) if vx > 0 else vx, 0.0, wz)
+            return
+        return self._acercarse_dif(ahora, pose, puertas, hubo)
+
+    def _fundir(self, puertas):
+        """Como siempre, y anota cuando la camara vio de verdad la puerta (q["t"] tambien lo mueve la
+        memoria)."""
+        q = self.puerta
+        t0 = q["t"] if q else None
+        super()._fundir(puertas)
+        if q is not None and q["t"] != t0:
+            self._visto = time.monotonic()
+
+    def _acercarse_dif(self, ahora, pose, puertas, hubo):
+        """ACERCARSE sin lateral: apunta al punto de alineacion (--d-aprox delante del centro, sobre la
+        normal) y avanza de frente; si queda a mas de 35 grados gira en el sitio. Las transiciones son
+        las de explorar_aula (perdida, tope de tiempo, ATRAVESAR -> ALINEAR)."""
+        self._fundir(puertas)
+        q = self.puerta
+        c_loc = a_local(pose, q["c"])
+        d_c = math.hypot(*c_loc)
+        if ahora - q["t"] > self.a.perdido_s and d_c > self.a.d_compromiso:
+            return self._a_buscar("(perdi la puerta a %.2f m)" % d_c, pose)
+        if ahora - self.t_estado > self.a.alinear_s:
+            return self._a_buscar("(%.0f s acercandose)" % self.a.alinear_s, pose)
+        avance, lateral, rel, _ = self._geo(pose)
+        # de cerca y sin verla: los dos conos ya no entran en el cuadro; retroceder y mirar desde lejos
+        if (self.a.reubicar and not self._alineada and 0.5 < d_c < self.a.d_reubicar
+                and ahora - self._visto > self.a.visto_s and self._reubicaciones < self.a.reubicar_max):
+            return self._a_reubicar(pose, "deje de verla a %.2f m (hace %.1f s)" % (d_c, ahora - self._visto))
+        ux, uy = math.cos(q["u"]), math.sin(q["u"])
+        punto = (q["c"][0] - self.a.d_aprox * ux, q["c"][1] - self.a.d_aprox * uy)
+        ex, ey = a_local(pose, punto)
+        e = math.hypot(ex, ey)
+        eth = rel if d_c < self.a.d_aprox + 0.15 else math.atan2(c_loc[1], c_loc[0])
+        listo = e < self.a.tol_pos and abs(eth) < math.radians(self.a.tol_rumbo)
+        comprometido = d_c < self.a.d_compromiso and abs(lateral) < 0.25 and abs(rel) < math.radians(40)
+        if listo or comprometido or avance > -0.15:
+            return self.cambiar("ATRAVESAR", "%s (%.2f m del centro, lateral %+.2f, %+.0f grados)" % (
+                "alineado" if listo else "comprometido", d_c, lateral, math.degrees(rel)))
+        rumbo = math.atan2(ey, ex) if e > 0.30 else math.atan2(c_loc[1], c_loc[0])
+        if abs(rumbo) > math.radians(35):
+            self.cmd = (0.0, 0.0, self._w(rumbo))
+            self.nota = "puerta: girando %+.0f grados hacia el punto (%.2f m)" % (math.degrees(rumbo), e)
+            return
+        if self._bloqueado(pose, 0.0):
+            return
+        v = max(self.a.v_lenta, min(self.a.vel, self.a.k_pos * e))
+        self.cmd = (v, 0.0, CP.saturar(self.a.k_rumbo * rumbo, config.W_MAX))
+        self.nota = "puerta: %.2f m del punto, %+.0f grados" % (e, math.degrees(rumbo))
+
+    def _w(self, err):
+        """Giro en el sitio hacia err (rad): minimo --w-alinear-min (debajo no arranca), maximo 1.5 rad/s."""
+        return math.copysign(max(self.a.w_alinear_min, min(1.5, self.a.k_rumbo * abs(err))), err)
+
+    # ------------------------------------------------------------ REUBICAR: atras, mirar desde lejos
+    def _a_reubicar(self, pose, motivo):
+        self._reubicaciones += 1
+        self._ev = None
+        self._ru = {"sub": "atras", "t0": time.monotonic(), "obs": [], "r0": self.odom.recorrido}
+        self._foto("reubicar")
+        return self.cambiar("REUBICAR", "%s: retrocedo a %.1f m y miro (vez %d)" % (
+            motivo, self.a.d_reubicar, self._reubicaciones))
+
+    def _reubicar(self, ahora, pose, puertas, hubo):
+        ru, q = self._ru, self.puerta
+        if q is None:
+            return self._a_buscar("(reubicar sin puerta)", pose)
+        lx, ly = a_local(pose, q["c"])
+        d_c, b = math.hypot(lx, ly), math.atan2(ly, lx)
+        t = ahora - ru["t0"]
+        if ru["sub"] == "atras":
+            atras = getattr(self.perc, "ir_trasero", False)
+            if d_c >= self.a.d_reubicar or t > 4.0 or atras or self.odom.recorrido - ru["r0"] > 1.0:
+                ru.update(sub="girar", t0=ahora)
+                return
+            self.cmd = (-max(self.a.v_lenta, self.a.v_alinear_min), 0.0, CP.saturar(self.a.k_rumbo * b, 1.0))
+            self.nota = "reubicar: atras, puerta a %.2f m" % d_c
+            return
+        if ru["sub"] == "girar":
+            if abs(b) < math.radians(8) or t > 3.0:
+                ru.update(sub="mirar", t0=ahora, obs=[])
+                return
+            self.cmd = (0.0, 0.0, self._w(b))
+            self.nota = "reubicar: de frente a la puerta (%+.0f grados)" % math.degrees(b)
+            return
+        # mirar quieto
+        self.cmd = (0.0, 0.0, 0.0)
+        if t < self.a.asentar_s:
+            return
+        if hubo and puertas:
+            p = min(puertas, key=lambda p: math.dist(p["c"], q["c"]))
+            if math.dist(p["c"], q["c"]) < 0.7:
+                ru["obs"].append(p)
+        self.nota = "reubicar: mirando (%d cuadros)" % len(ru["obs"])
+        if t < self.a.asentar_s + max(1.0, self.a.mirar_s):
+            return
+        if ru["obs"]:
+            n = len(ru["obs"])
+            c = (sum(p["c"][0] for p in ru["obs"]) / n, sum(p["c"][1] for p in ru["obs"]) / n)
+            u = math.atan2(sum(math.sin(p["u"]) for p in ru["obs"]), sum(math.cos(p["u"]) for p in ru["obs"]))
+            mov = math.dist(c, q["c"])
+            q["c"] = (q["c"][0] + 0.8 * (c[0] - q["c"][0]), q["c"][1] + 0.8 * (c[1] - q["c"][1]))
+            q["u"] = envolver(q["u"] + 0.8 * envolver(u - q["u"]))
+            q["t"] = self._visto = ahora
+            self.reg.evento("ADENTRO reubicar: vi la puerta (%d cuadros), la corro %.2f m" % (n, mov))
+        else:
+            q["t"] = ahora
+            self._visto = ahora                            # no repetir enseguida; sigue por memoria
+            self.reg.evento("ADENTRO reubicar: no la vi desde %.2f m; sigo con la memoria" % d_c)
+        self._alineada = False
+        self._mem = self.puerta
+        return self.cambiar("ACERCARSE", "puerta %d tras reubicar a %.2f m" % (len(self.cruzadas) + 1, d_c))
 
     # ------------------------------------------------------------ esquive: atras, de lado, recto, buscar
     def _evitar(self, ahora, pose, puertas, hubo):
@@ -340,6 +484,8 @@ class Adentro(EA.Explorador):
         hasta que al frente deje de detectar algo, 3) RECTO --d-pasar por el rumbo que traia, 4) BUSCAR
         mirando hacia la puerta o cono que llevaba. Si de un lado no hay lugar prueba el otro; sin salida
         por ningun lado: ESCAPAR. --esquive-viejo deja el de explorar_aula (diagonal y retoma)."""
+        if not self.a.holonomico:
+            return self._desvio(ahora, pose, puertas, hubo)
         if self.a.esquive_viejo:
             return super()._evitar(ahora, pose, puertas, hubo)
         if self.puerta:
@@ -396,6 +542,148 @@ class Adentro(EA.Explorador):
         self.cmd = (self.a.v_explorar, 0.0, wz)
         self.nota = "esquive: recto %.2f / %.2f m" % (hecho, self.a.d_pasar)
 
+    # ------------------------------------------------------------ EVITAR sin lateral: desvio
+    def _bloqueado(self, pose, direccion):
+        """Filtro: un punto suelto de la falda (piso pulido, ruido del Sharp, desfase del barrido) ya no
+        dispara EVITAR. Hace falta --obst-n lecturas seguidas bajo --d-obst (mientras tanto _frenar baja
+        a --v-lenta) o una sola bajo --d-critico."""
+        if self.a.holonomico:
+            return super()._bloqueado(pose, direccion)
+        libre = self._libre(pose, direccion)
+        if libre >= self.a.d_obst:
+            self._obst_n = 0
+            return False
+        self._obst_n += 1
+        if self._obst_n < self.a.obst_n and libre >= self.a.d_critico:
+            return False
+        n, self._obst_n = self._obst_n, 0
+        self.cmd = (0.0, 0.0, 0.0)
+        self.esquives += 1
+        if self.esquives > self.a.max_evitar:
+            meta = self._meta()
+            if meta is not None:
+                self.ignoradas.append((meta, time.monotonic() + self.a.olvido_s))
+            return self._a_escapar("%d esquives para el mismo objetivo: lo dejo %.0f s y exploro" % (
+                self.esquives - 1, self.a.olvido_s), pose)
+        self._previo = self.estado
+        self._ev = {"fase": "elegir", "atras": 0, "t0": time.monotonic(), "r0": self.odom.recorrido}
+        self._foto("obstaculo")
+        self.cambiar("EVITAR", "algo a %.2f m (%d lecturas) -> desvio" % (libre, n))
+        return True
+
+    def _meta(self):
+        if self.puerta:
+            return self.puerta["c"]
+        if self.cono:
+            return self.cono["c"]
+        if self._previo == "IR_ARUCO" and self.marcador is not None:
+            return self.marcador["c"]
+        return None
+
+    def _rumbo_desvio(self, pose):
+        """Rumbo (odom) libre mas cercano al objetivo: +-20, 35, 50, 65 grados respecto de la direccion al
+        objetivo (o del frente), solo dentro de lo que ve la falda (+-70 del frente). Primero el lado del
+        desvio anterior (no zigzaguear); a igual angulo, el lado con mas espacio."""
+        meta = self._meta()
+        b = 0.0
+        if meta is not None:
+            mx, my = a_local(pose, meta)
+            b = math.atan2(my, mx)
+        opciones = []
+        for off in (20, 35, 50, 65):
+            for lado in (1, -1):
+                d = b + lado * math.radians(off)
+                if abs(d) > math.radians(70):
+                    continue
+                libre = self._libre(pose, d)
+                if libre >= self.a.d_libre_desvio:
+                    opciones.append((off, 0 if lado == self._lado_desvio else 1, -min(libre, 3.0), lado, d))
+        if not opciones:
+            return None
+        off, _, _, lado, d = min(opciones)
+        self._lado_desvio = lado
+        return envolver(pose[2] + d), off * lado
+
+    def _desvio(self, ahora, pose, puertas, hubo):
+        """elegir -> girar -> pasar -> vuelve a lo que hacia. Sin rumbo libre: atras y elegir de nuevo."""
+        if self.puerta:
+            self._fundir(puertas)
+        ev = self._ev
+        if ev is None:
+            ev = self._ev = {"fase": "elegir", "atras": 0, "t0": ahora, "r0": self.odom.recorrido}
+        t, hecho = ahora - ev["t0"], self.odom.recorrido - ev["r0"]
+        if ev["fase"] == "elegir":
+            ev["elegidos"] = ev.get("elegidos", 0) + 1
+            r = self._rumbo_desvio(pose) if ev["elegidos"] <= 3 else None     # 3 rumbos sin avanzar: atras
+            if r is None:
+                ev["elegidos"] = 0
+                if ev["atras"] >= 2:
+                    self._ev = None
+                    return self._a_escapar("desvio sin rumbo libre", pose)
+                ev.update(fase="atras", t0=ahora, r0=self.odom.recorrido, atras=ev["atras"] + 1)
+                self.reg.evento("ADENTRO desvio: nada libre, retrocedo %.2f m (vez %d)" % (self.a.d_atras_desvio, ev["atras"]))
+                return
+            ev.update(fase="girar", rumbo=r[0], t0=ahora)
+            self.reg.evento("ADENTRO desvio %+.0f grados respecto del objetivo" % r[1])
+            return
+        if ev["fase"] == "atras":
+            if hecho >= self.a.d_atras_desvio or t > 2.0 or getattr(self.perc, "ir_trasero", False):
+                ev.update(fase="elegir", t0=ahora, r0=self.odom.recorrido)
+                return
+            self.cmd = (-self.a.v_desvio, 0.0, 0.0)
+            self.nota = "desvio: atras %.2f m" % hecho
+            return
+        err = envolver(ev["rumbo"] - pose[2])
+        if ev["fase"] == "girar":
+            if abs(err) < math.radians(6) or t > 3.0:
+                ev.update(fase="pasar", t0=ahora, r0=self.odom.recorrido, n=0)
+                return
+            self.cmd = (0.0, 0.0, self._w(err))
+            self.nota = "desvio: girando %+.0f grados" % math.degrees(err)
+            return
+        # pasar: avanza por el rumbo libre hasta que el camino al objetivo queda libre
+        frente = self._libre(pose, err)                    # por el rumbo elegido (el que se esta siguiendo)
+        if hecho > 0.10:
+            ev["elegidos"] = 0
+        ev["n"] = ev["n"] + 1 if frente < self.a.d_obst else 0
+        if ev["n"] >= self.a.obst_n or frente < self.a.d_critico:
+            ev.update(fase="elegir", t0=ahora, r0=self.odom.recorrido)
+            return
+        meta = self._meta()
+        if meta is not None and hecho >= 0.12:
+            lx, ly = a_local(pose, meta)
+            dm = math.hypot(lx, ly)
+            if self._libre(pose, math.atan2(ly, lx)) >= min(0.8, max(0.3, dm - 0.35)):
+                return self._fin_desvio(pose, "camino al objetivo libre tras %.2f m" % hecho)
+        if hecho >= self.a.desvio_max or t > 5.0:
+            return self._fin_desvio(pose, "%.2f m de desvio" % hecho)
+        self.cmd = (self.a.v_desvio, 0.0, CP.saturar(self.a.k_rumbo * err, 1.5))
+        self.nota = "desvio: %.2f / %.2f m, frente %.2f m" % (hecho, self.a.desvio_max, min(frente, 9.99))
+
+    def _fin_desvio(self, pose, motivo):
+        self._ev = None
+        if self._previo == "IR_ARUCO" and self.marcador is not None:
+            return self.cambiar("IR_ARUCO", "(%s)" % motivo)
+        if self.puerta or self.cono:
+            if self.puerta:
+                self.puerta["t"] = time.monotonic()
+                if self._previo == "ATRAVESAR" and self._geo(pose)[0] > -0.25:
+                    return self.cambiar("ATRAVESAR", "(%s: sigo cruzando)" % motivo)
+                self._alineada = False                     # corrido por el desvio: alinear de nuevo
+            else:
+                self.cono["t"] = time.monotonic()
+            return self.cambiar("ACERCARSE", "(%s)" % motivo)
+        return self._a_buscar("(%s)" % motivo, pose)
+
+    def _a_escapar(self, motivo, pose):
+        """ESCAPAR de explorar_aula sin su fase lateral (no arranca) ni la reversa a ciegas (justo despues
+        de P3 la pared queda detras; el IR trasero es lo unico que mira atras): gira en el sitio al lado mas
+        libre (180 si todo el frente esta tapado) y vuelve a BUSCAR / a la puerta."""
+        r = super()._a_escapar(motivo, pose)
+        if not self.a.holonomico and self._esc is not None:
+            self._esc["fase"] = "girar"
+        return r
+
     def _atravesar(self, ahora, pose, puertas, hubo):
         """Cruce por ODOMETRIA (no por la vista): al entrar calcula cuanto le falta para dejar el centro de
         la puerta --d-salida atras (lo que el robot necesita para girar sin tocar los conos) y avanza
@@ -422,11 +710,16 @@ class Adentro(EA.Explorador):
             self.reg.evento("Puerta %d cruzada (%.2f m recorridos, desvio lateral %.2f m)" % (len(self.cruzadas), hecho, lateral))
             self._r0 = self.odom.recorrido
             return self.cambiar("AVANZAR", "cruce la puerta %d" % len(self.cruzadas))
-        rel = envolver(cr["yaw"] - pose[2])
-        v_lat = CP.saturar(-self.a.k_pos * lateral, 0.10) if abs(lateral) > 0.04 and avance < 0.0 else 0.0
-        v_f = self.a.v_cruce
-        c, s = math.cos(rel), math.sin(rel)
-        vx, vy = c * v_f - s * v_lat, s * v_f + c * v_lat
+        if self.a.holonomico:
+            rel = envolver(cr["yaw"] - pose[2])
+            v_lat = CP.saturar(-self.a.k_pos * lateral, 0.10) if abs(lateral) > 0.04 and avance < 0.0 else 0.0
+            v_f = self.a.v_cruce
+            c, s = math.cos(rel), math.sin(rel)
+            vx, vy = c * v_f - s * v_lat, s * v_f + c * v_lat
+        else:                                             # sin lateral: el corrido se corrige con el rumbo
+            corr = CP.saturar(math.atan2(-lateral, 0.6), math.radians(12)) if abs(lateral) > 0.03 and avance < 0.0 else 0.0
+            rel = envolver(cr["yaw"] + corr - pose[2])
+            vx, vy = self.a.v_cruce, 0.0
         if self._bloqueado(pose, math.atan2(vy, vx)):
             return
         self.cmd = (vx, vy, CP.saturar(self.a.k_rumbo * rel, config.W_MAX))
@@ -449,6 +742,11 @@ class Adentro(EA.Explorador):
         al, q = self._al, self.puerta
         avance, lateral, rel, _ = self._geo(pose)
         tol_lat, tol_rel = self.a.tol_lateral, math.radians(self.a.tol_alinear)
+        if al["sub"] in ("ir", "retro", "orientar"):
+            return self._alinear_dif(ahora, pose, al, avance, lateral, rel, tol_lat, tol_rel)
+        if al["sub"] == "mover" and not self.a.holonomico:
+            al.update(sub="ir", t_mov=ahora, p0=pose)
+            return self._alinear_dif(ahora, pose, al, avance, lateral, rel, tol_lat, tol_rel)
         if al["sub"] == "mover":
             listo = abs(lateral) < tol_lat and abs(rel) < tol_rel
             al.setdefault("p0", pose)
@@ -490,6 +788,10 @@ class Adentro(EA.Explorador):
         self.nota = "mirando la puerta (%d cuadros), lateral %+.2f m" % (len(al["obs"]), lateral)
         if ahora - al["t"] < self.a.asentar_s + self.a.mirar_s:
             return
+        if not al["obs"] and not al.get("extra") and not self.a.holonomico:
+            al["extra"] = True                             # ningun cuadro todavia: mira un poco mas
+            al["t"] = ahora - self.a.asentar_s
+            return
         if al["obs"]:
             n = len(al["obs"])
             c = (sum(p["c"][0] for p in al["obs"]) / n, sum(p["c"][1] for p in al["obs"]) / n)
@@ -503,9 +805,78 @@ class Adentro(EA.Explorador):
             al.update(sub="mover", t=ahora, vueltas=al["vueltas"] + 1)
             self.nota = "vista de cerca: corrijo otra vez"
             return
+        # compuerta: no cruzar sin haber visto la puerta ni muy corrido (empujaba el cono de P5)
+        if self.a.reubicar and self._reubicaciones < self.a.reubicar_max:
+            if not al["obs"]:
+                return self._a_reubicar(pose, "ALINEAR sin ver la puerta")
+            if abs(lateral) > self.a.lat_max_cruce:
+                return self._a_reubicar(pose, "ALINEAR corrido %+.2f m" % lateral)
+        elif not al["obs"] or abs(lateral) > self.a.lat_max_cruce:
+            self.reg.evento("ADENTRO cruzo igual (ya reubique %d veces): lateral %+.2f m, %d cuadros" % (
+                self._reubicaciones, lateral, len(al["obs"])))
         self._alineada = True
         return super().cambiar("ATRAVESAR", "alineado (lateral %+.2f m, %+.0f grados, %d cuadros)" % (
             lateral, math.degrees(rel), len(al["obs"])))
+
+    def _alinear_dif(self, ahora, pose, al, avance, lateral, rel, tol_lat, tol_rel):
+        """ALINEAR sin lateral. ir: apunta al punto --d-aprox delante del centro y avanza hasta llegar a su
+        profundidad; retro: si ese punto queda de lado/atras (muy cerca para converger), retrocede hacia
+        --d-aprox + 0.45 m; orientar: gira a la normal. Si al orientar quedo corrido, otra pasada
+        (retro + ir). Tope total --alinear-max-s: pasa a mirar igual (la compuerta decide)."""
+        q = self.puerta
+        ux, uy = math.cos(q["u"]), math.sin(q["u"])
+        prof = -avance                                    # distancia al centro a lo largo de la normal
+        if ahora - al["t"] > self.a.alinear_max_s:
+            return self._alinear_a_mirar(ahora, pose, al, "tope %.0f s" % self.a.alinear_max_s)
+        if al["sub"] == "orientar":
+            if abs(rel) < tol_rel:
+                if abs(lateral) > 1.6 * tol_lat and al.get("pasadas", 0) < 2:
+                    al["pasadas"] = al.get("pasadas", 0) + 1
+                    al["sub"] = "retro" if prof < self.a.d_aprox + 0.25 else "ir"
+                    return
+                return self._alinear_a_mirar(ahora, pose, al, "orientado")
+            self.cmd = (0.0, 0.0, self._w(rel))
+            self.nota = "alineando: girando a la normal %+.0f grados (lateral %+.2f)" % (math.degrees(rel), lateral)
+            return
+        if al["sub"] == "retro":
+            atras = (q["c"][0] - (self.a.d_aprox + 0.45) * ux, q["c"][1] - (self.a.d_aprox + 0.45) * uy)
+            ex, ey = a_local(pose, atras)
+            if prof >= self.a.d_aprox + 0.40 or getattr(self.perc, "ir_trasero", False):
+                al["sub"] = "ir"
+                return
+            b = envolver(math.atan2(ey, ex) + math.pi)     # el punto queda detras: de espaldas a el
+            if abs(b) > math.radians(30):
+                self.cmd = (0.0, 0.0, self._w(b))
+            else:
+                self.cmd = (-self.a.v_alinear_min, 0.0, CP.saturar(self.a.k_rumbo * b, 1.5))
+            self.nota = "alineando: retrocedo para entrar derecho (%.2f m del centro)" % prof
+            return
+        # ir
+        if abs(lateral) <= tol_lat and abs(prof - self.a.d_aprox) < 0.15:
+            al["sub"] = "orientar"
+            return
+        punto = (q["c"][0] - self.a.d_aprox * ux, q["c"][1] - self.a.d_aprox * uy)
+        ex, ey = a_local(pose, punto)
+        if prof <= self.a.d_aprox + 0.03:                   # ya llego a la profundidad: orientarse
+            al["sub"] = "orientar"
+            return
+        b = math.atan2(ey, ex)
+        if abs(b) > math.radians(60):                        # punto de lado o atras: no converge
+            al["sub"] = "retro"
+            return
+        if abs(b) > math.radians(25):
+            self.cmd = (0.0, 0.0, self._w(b))
+        else:
+            v = max(self.a.v_alinear_min, min(self.a.v_alinear, self.a.k_pos * math.hypot(ex, ey)))
+            self.cmd = (v, 0.0, CP.saturar(self.a.k_rumbo * b, 1.5))
+        self.nota = "alineando: al punto %.2f m, lateral %+.2f m" % (math.hypot(ex, ey), lateral)
+
+    def _alinear_a_mirar(self, ahora, pose, al, motivo):
+        p0 = al.pop("p0", pose)
+        se_movio = math.dist(p0[:2], pose[:2]) > 0.03 or abs(envolver(p0[2] - pose[2])) > math.radians(3)
+        al.update(sub="mirar", t=ahora, obs=[], se_movio=se_movio, extra=False)
+        self.cmd = (0.0, 0.0, 0.0)
+        self.nota = "alineado (%s): miro" % motivo
 
     def _puerta_cruzada(self, pose):
         n = len(self.cruzadas) - self._n0
@@ -601,7 +972,10 @@ class Adentro(EA.Explorador):
         v = max(self.a.v_lenta, min(self.a.vel, self.a.k_pos * (d - self.a.paro_aruco)))
         if d > self.a.d_fijar_tf and self._bloqueado(pose, rel):   # cerca, la pared es el marcador: no esquivar
             return
-        self.cmd = (v * math.cos(rel), v * math.sin(rel), CP.saturar(self.a.k_rumbo * rel, config.W_MAX))
+        if self.a.holonomico:
+            self.cmd = (v * math.cos(rel), v * math.sin(rel), CP.saturar(self.a.k_rumbo * rel, config.W_MAX))
+        else:
+            self.cmd = (v, 0.0, CP.saturar(self.a.k_rumbo * rel, config.W_MAX))
         self.nota = "ArUco a %.2f m, %+.0f grados, TF %s" % (d, math.degrees(rel), "%.2f" % tf if tf else "-")
 
     def _a_fin(self, motivo):
@@ -642,12 +1016,26 @@ class Adentro(EA.Explorador):
                     else self._giro_inicial(ahora, pose)
                 if self.estado != "FIN":
                     self._vigilar(ahora, pose)
+        self.cmd = self._sin_lateral(self.cmd)
         self.cmd = self._frenar(pose, self.cmd)
         self.cmd = EA.presupuesto(*self.cmd)
         self._wz_prev = self.cmd[2]
         if armado:
             self.loco.velocidad(*self.cmd)
         return self.cmd
+
+    def _sin_lateral(self, cmd):
+        """Red de seguridad (sin --holonomico): ningun estado deberia pedir vy; si alguno heredado lo pide,
+        se manda como avance (o reversa) con el mismo giro. Lateral puro: se avisa y no se manda."""
+        vx, vy, wz = cmd
+        if self.a.holonomico or abs(vy) < 1e-6:
+            return cmd
+        if abs(vx) < 1e-3:
+            if not self._sin_lat_avisado:
+                self._sin_lat_avisado = True
+                self.reg.evento("ADENTRO aviso: %s pidio lateral puro (%.2f m/s); no se manda" % (self.estado, vy))
+            return (0.0, 0.0, wz)
+        return (math.copysign(math.hypot(vx, vy), vx), 0.0, wz)
 
     def _fin(self, ahora, pose, puertas, hubo):
         self.cmd = (0.0, 0.0, 0.0)
@@ -668,7 +1056,8 @@ def opciones(p):
     g.add_argument("--tol-lateral", type=float, default=0.05, help="ALINEAR: corrido de lado aceptable, m")
     g.add_argument("--tol-alinear", type=float, default=7.0, help="ALINEAR: rumbo aceptable respecto de la puerta, grados")
     g.add_argument("--v-alinear", type=float, default=0.25, help="ALINEAR: velocidad maxima, m/s")
-    g.add_argument("--alinear-max-s", type=float, default=3.0, help="ALINEAR: tope moviendose antes de mirar, s")
+    g.add_argument("--alinear-max-s", type=float, default=9.0,
+                   help="ALINEAR: tope moviendose antes de mirar, s (9: sin lateral la maniobra es girar-avanzar-girar; con --holonomico usar 3)")
     g.add_argument("--retomar-max", type=int, default=3,
                    help="veces que vuelve a la misma puerta tras esquivar/escapar antes de soltarla")
     g.add_argument("--d-puerta-cerca", type=float, default=1.2,
@@ -700,6 +1089,23 @@ def opciones(p):
     g.add_argument("--d-fijar-tf", type=float, default=1.2, help="ArUco a menos de esto: TF-Luna fijo al frente y sin esquivar, m")
     g.add_argument("--cono-lento", dest="cono_rapido", action="store_false",
                    help="espera a terminar de mirar cada vista antes de ir al cono (por defecto va al cono apenas lo confirma)")
+    h = p.add_argument_group("adentro sin lateral (1 dic, 21 h)")
+    h.add_argument("--holonomico", action="store_true",
+                   help="vuelve a lo anterior: ACERCARSE/ALINEAR/ATRAVESAR/IR_ARUCO con vy y esquive de lado "
+                        "(el robot real no se desplaza de lado con carga: no usar salvo que eso cambie)")
+    h.add_argument("--obst-n", type=int, default=3, help="lecturas seguidas bajo --d-obst para entrar a EVITAR")
+    h.add_argument("--d-critico", type=float, default=0.12, help="obstaculo a menos de esto: EVITAR con una sola lectura, m")
+    h.add_argument("--d-libre-desvio", type=float, default=0.55, help="desvio: pasillo libre minimo del rumbo elegido, m")
+    h.add_argument("--desvio-max", type=float, default=0.70, help="desvio: avance maximo por el rumbo libre antes de volver, m")
+    h.add_argument("--v-desvio", type=float, default=0.25, help="desvio: velocidad, m/s")
+    h.add_argument("--d-atras-desvio", type=float, default=0.15, help="desvio sin rumbo libre: retrocede esto y vuelve a elegir, m")
+    h.add_argument("--sin-reubicar", dest="reubicar", action="store_false",
+                   help="no retrocede a mirar cuando pierde la puerta de cerca y cruza aunque ALINEAR no la vea")
+    h.add_argument("--d-reubicar", type=float, default=1.3, help="REUBICAR: retrocede hasta esta distancia del centro, m")
+    h.add_argument("--reubicar-max", type=int, default=2, help="REUBICAR: veces por puerta")
+    h.add_argument("--visto-s", type=float, default=1.0, help="ACERCARSE: sin ver la puerta este tiempo y a < --d-reubicar: REUBICAR, s")
+    h.add_argument("--lat-max-cruce", type=float, default=0.10,
+                   help="no cruza con la puerta corrida mas que esto (libres 0.50, robot 0.20: 0.15 es tocar), m")
     g.add_argument("--aruco-id", type=int, default=-1, help="solo este ID (-1 = cualquiera; el de la prueba es 1)")
 
 

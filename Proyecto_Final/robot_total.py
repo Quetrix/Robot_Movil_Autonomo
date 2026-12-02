@@ -139,7 +139,8 @@ def construir(a, reg, pose_sim=None):
         import sim
         from enlaces import Locomocion, Percepcion
         from falda import Falda
-        mundo = sim.Mundo(reg, error_escala=a.error_sim, deriva_dps=a.deriva_sim)
+        mundo = sim.Mundo(reg, error_escala=a.error_sim, deriva_dps=a.deriva_sim,
+                          lateral=getattr(a, "sim_lateral", False))
         if pose_sim:
             mundo.x, mundo.y, mundo.th = pose_sim
         odom = O.Odometria()
@@ -264,14 +265,24 @@ def preparar_adentro(ad_a, odom, loco, perc, vision, reg):
         ad_a.perfil, ad_a.giro_inicial, ad_a.paro_aruco, "no" if ad_a.sin_mapa else "si"))
 
 
+def _ruedas(obj):
+    loco = getattr(obj, "loco", None)
+    return {"ref_rpm": " ".join(str(v) for v in getattr(loco, "ref_rpm", [])),
+            "pwm": " ".join(str(v) for v in getattr(loco, "pwm", []))}
+
+
 def fila_afuera(af, pm):
-    return {"estado": af.estado, "paso": af.i, "vx": "%.3f" % af.cmd[0], "wz": "%.3f" % af.cmd[2],
-            "lateral": "%.3f" % af.lateral(pm), "correcciones": len(af.correcciones)}
+    # mismas columnas que fila_adentro: en 'total' el nav.csv es uno solo (el encabezado sale de la primera fila)
+    return {"estado": af.estado, "paso": af.i, "vx": "%.3f" % af.cmd[0], "vy": "%.3f" % af.cmd[1], "wz": "%.3f" % af.cmd[2],
+            "lateral": "%.3f" % af.lateral(pm), "correcciones": len(af.correcciones), **_ruedas(af), "frente": ""}
 
 
 def fila_adentro(ad, pm):
-    return {"estado": ad.estado, "paso": "ad%d" % ad.k, "vx": "%.3f" % ad.cmd[0], "wz": "%.3f" % ad.cmd[2],
-            "lateral": "", "correcciones": len(ad.cruzadas)}
+    """vy, la referencia y el PWM de cada rueda: sin esto un comando lateral que no mueve al robot
+    (las ruedas trabadas) no se distingue de un robot quieto por decision propia."""
+    return {"estado": ad.estado, "paso": "ad%d" % ad.k, "vx": "%.3f" % ad.cmd[0], "vy": "%.3f" % ad.cmd[1],
+            "wz": "%.3f" % ad.cmd[2], "lateral": "", "correcciones": len(ad.cruzadas), **_ruedas(ad),
+            "frente": "%.2f" % min(9.99, ad._libre(pm, 0.0)) if getattr(ad, "falda", None) is not None else ""}
 
 
 def correr_adentro(ad_a, odom, falda, loco, perc, vision, reg, srv, corriendo, p3_odom=None):
@@ -289,6 +300,8 @@ def resumen_sim(mundo, t_ini, dibujo):
     print("SIM: pose real final (%.2f, %.2f, %.0f grados), choques %d, %.0f s, a %.2f m del ArUco. Trayectoria: %s" % (
         mundo.x, mundo.y, math.degrees(mundo.th), mundo.choques, time.monotonic() - t_ini,
         math.hypot(mundo.x - mapa.FIN[0], mundo.y), mapa.dibujar(dibujo, mundo.trayectoria) or dibujo))
+    if mundo.lugares_choque:
+        print("SIM: choques en " + ", ".join("(%.2f, %.2f) a los %.0f s" % c for c in mundo.lugares_choque[:8]))
 
 
 def cmd_afuera(a, seguir_adentro=None):
@@ -371,6 +384,8 @@ def argumentos_adentro(lista):
         g.add_argument("--error-sim", type=float, default=0.03)
         g.add_argument("--deriva-sim", type=float, default=0.3)
         g.add_argument("--dibujo", default="sim_adentro.png")
+        g.add_argument("--sim-lateral", action="store_true",
+                       help="simulador con mecanum ideal (por defecto el lateral puro no arranca, como el robot real)")
     a = CP.argumentos(lista, extra=extra, descripcion="robot_total.py adentro: " + (AD.__doc__ or ""))
     a.sin_camara = False
     return a
@@ -403,6 +418,11 @@ def main(lista=None):
     g.add_argument("--paro-aruco", type=float, default=0.30, help="TF-Luna frente al ArUco: FIN, m")
     g.add_argument("--sin-mapa", action="store_true", help="adentro sin croquis")
     g.add_argument("--sin-barrido-tf", action="store_true", help="adentro con el TF-Luna fijo (servo fallando)")
+    g.add_argument("--holonomico", action="store_true",
+                   help="adentro con desplazamiento lateral (lo anterior al 1 dic 21 h; el robot real no lo ejecuta)")
+    g.add_argument("--sin-reubicar", action="store_true", help="adentro: no retrocede a mirar la puerta perdida de cerca")
+    g.add_argument("--adentro", default="", metavar='"OPCIONES"',
+                   help='cualquier otra opcion de "robot_total.py adentro", entre comillas: --adentro "--d-obst 0.25 --obst-n 4"')
     lista = list(lista) if lista is not None else sys.argv[1:]
     if lista and lista[0] == "adentro":
         return cmd_adentro(argumentos_adentro(lista[1:]))
@@ -412,7 +432,9 @@ def main(lista=None):
     if a.cmd == "afuera":
         return cmd_afuera(a)
     if a.cmd == "total":
-        ad = argumentos_adentro(["--sim"] if a.sim else [])
+        import shlex
+        extra = shlex.split(a.adentro) + ["--holonomico"] * a.holonomico + ["--sin-reubicar"] * a.sin_reubicar
+        ad = argumentos_adentro((["--sim"] if a.sim else []) + extra)
         ad.perfil, ad.giro_inicial, ad.paro_aruco, ad.sin_mapa = a.perfil_adentro, a.giro_inicial, a.paro_aruco, a.sin_mapa
         ad.sin_barrido, ad.max_s, ad.sin_registro = a.sin_barrido_tf, 0, a.sin_registro
         return cmd_afuera(a, seguir_adentro=ad)
@@ -425,6 +447,7 @@ def opciones_afuera(f):
     f.add_argument("--sin-camara", action="store_true", help="solo odometria")
     f.add_argument("--camara", default=None)
     f.add_argument("--sin-visor", action="store_true")
+    f.add_argument("--sim-lateral", action="store_true", help="simulador con mecanum ideal (por defecto el lateral puro no arranca)")
     f.add_argument("--puerto", type=int, default=8080)
     f.add_argument("--max-s", type=float, default=0)
     f.add_argument("--sin-registro", action="store_true")

@@ -84,7 +84,11 @@ def _rayo(o, ang, segs, maximo=8.0):
 
 
 class Mundo:
-    def __init__(self, registro=None, error_escala=0.03, deriva_dps=0.3):
+    def __init__(self, registro=None, error_escala=0.03, deriva_dps=0.3, lateral=False):
+        # lateral=False imita al robot real (30 nov y 1 dic): con carga en el piso el desplazamiento
+        # lateral puro no arranca (ref +-60..99 RPM, PWM 170-214, ruedas en 0). Un comando con mas
+        # lateral que avance no traslada (el giro si). lateral=True: mecanum ideal (como antes).
+        self.lateral = lateral
         self.x, self.y, self.th = mapa.INICIO[0], mapa.INICIO[1], math.radians(mapa.INICIO[2])
         self.v = [0.0, 0.0, 0.0]
         self.cmd = [0.0, 0.0, 0.0]
@@ -102,6 +106,7 @@ class Mundo:
         self.servo, self.servo_dir, self.barrido = 0.0, 1, (0.0, 150.0)
         self.segs = _segmentos()
         self.choques = 0
+        self.lugares_choque = []      # (x, y, t) del primer choque de cada lugar
         self.trayectoria = []
         self.seq = {"L": 0, "T": 0, "S": 0}
         self.puerto_loco = PuertoSim(self._cmd_loco)
@@ -159,13 +164,18 @@ class Mundo:
                 r, l = config.RADIO_RUEDA, config.L_GEOM
                 self.cmd = [r / 4 * sum(w), r / 4 * (-w[0] + w[1] + w[2] - w[3]),
                             r / (4 * l) * (-w[0] + w[1] - w[2] + w[3])]
+            cmd = list(self.cmd)
+            if not self.lateral and not self.modo_pwm and abs(cmd[1]) > abs(cmd[0]):
+                cmd[0] = cmd[1] = 0.0     # lateral dominante: las ruedas se trancan
             for i in range(3):        # respuesta de primer orden (~0.1 s)
-                self.v[i] += (self.cmd[i] - self.v[i]) * min(1.0, dt / 0.1)
+                self.v[i] += (cmd[i] - self.v[i]) * min(1.0, dt / 0.1)
             vx, vy, wz = self.v
             c, s = math.cos(self.th), math.sin(self.th)
             nx, ny = self.x + (c * vx - s * vy) * dt, self.y + (s * vx + c * vy) * dt
             if _rayo((self.x, self.y), math.atan2(ny - self.y, nx - self.x), self.segs, 1.0) < 0.10 + math.hypot(nx - self.x, ny - self.y):
                 self.choques += 1     # no atraviesa la pared: se queda
+                if not self.lugares_choque or math.dist(self.lugares_choque[-1][:2], (self.x, self.y)) > 0.2:
+                    self.lugares_choque.append((self.x, self.y, round(time.monotonic() - self._t0, 1)))
             else:
                 self.x, self.y = nx, ny
             self.th += wz * dt

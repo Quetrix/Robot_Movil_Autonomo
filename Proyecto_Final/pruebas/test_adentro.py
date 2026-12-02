@@ -187,7 +187,7 @@ class TestAdentro(unittest.TestCase):
         self.assertAlmostEqual(ad._psi_giro, envolver(0.2 - math.radians(60)), places=6)
 
     def test_esquive_atras_de_lado_hasta_libre_recto_y_buscar(self):
-        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True)
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, holonomico=True)       # esquive lateral (--holonomico)
         ad.paso()
         ad._psi_giro = 0.0
         obst = {"libre": 0.2}
@@ -239,7 +239,8 @@ class TestAdentro(unittest.TestCase):
         self.assertEqual([p["c"] for p in puertas], [cerca["c"]])
 
     def test_alinear_no_escapa_por_atasco(self):
-        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, mirar_s=0.2, asentar_s=0.0)
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, mirar_s=0.2, asentar_s=0.0, alinear_max_s=2.0,
+                      sin_reubicar=True)
         ad.paso()
         ad._psi_giro = 0.0
         ad._a_puerta(self._puerta(c=(1.0, 0.2)), f.pose_odom(), "(prueba)")
@@ -423,6 +424,97 @@ class TestAdentro(unittest.TestCase):
             f.mover()
         self.assertEqual(ad.estado, "FIN")
         self.assertLess(1.5 - f.pose[0], 0.40)
+
+    # ------------------------------------------------------------ sin lateral (1 dic, 21 h)
+    def _correr(self, f, ad, n, cada=None):
+        estados, vys = [], []
+        for _ in range(n):
+            ad.paso()
+            vys.append(f.cmd[1])
+            f.mover()
+            time.sleep(0.003)
+            if not estados or estados[-1] != ad.estado:
+                estados.append(ad.estado)
+            if cada and cada():
+                break
+        return estados, vys
+
+    def test_sin_lateral_alinea_corrido_sin_pedir_vy(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, mirar_s=0.2, asentar_s=0.0, sin_reubicar=True)
+        ad.paso()
+        ad._psi_giro = 0.0
+        ad._a_puerta(self._puerta(c=(1.6, 0.25)), f.pose_odom(), "(prueba)")
+        def fin():
+            ad.puerta["t"] = time.monotonic()
+            return ad.estado == "ATRAVESAR"
+        estados, vys = self._correr(f, ad, 3000, fin)
+        self.assertIn("ALINEAR", estados)
+        self.assertEqual(ad.estado, "ATRAVESAR")
+        self.assertTrue(all(abs(v) < 1e-9 for v in vys))   # nunca de lado
+        av, lat, rel, _ = ad._geo(f.pose_odom())
+        self.assertLess(abs(lat), 0.08)
+        self.assertLess(abs(math.degrees(rel)), 10)
+
+    def test_obstaculo_de_una_lectura_no_dispara_evitar(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True)
+        ad.paso()
+        ad._psi_giro = 0.0
+        ad._a_puerta(self._puerta(c=(3.0, 0.0)), f.pose_odom(), "(prueba)")
+        n = {"k": 0}
+        def libre(pose, d):
+            n["k"] += 1
+            return 0.25 if n["k"] in (3, 4) else 9.0         # un punto suelto, dos consultas
+        ad._libre = libre
+        estados, _ = self._correr(f, ad, 30)
+        self.assertNotIn("EVITAR", estados)
+
+    def test_desvio_rodea_sin_lateral_y_vuelve_a_la_puerta(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True)
+        ad.paso()
+        ad._psi_giro = 0.0
+        ad._a_puerta(self._puerta(c=(3.0, 0.0)), f.pose_odom(), "(prueba)")
+        obst = (0.8, 0.0)                                     # caja de 0.3 m en el camino
+        def libre(pose, d):
+            ox, oy = O.a_local(pose, obst)
+            a = math.cos(d) * ox + math.sin(d) * oy
+            b = -math.sin(d) * ox + math.cos(d) * oy
+            return a - 0.1 - 0.15 if a > 0 and abs(b) < 0.28 else 9.0
+        ad._libre = libre
+        fases = []
+        def fin():
+            ad.puerta["t"] = time.monotonic()
+            ev = ad._ev
+            if ad.estado == "EVITAR" and ev and (not fases or fases[-1] != ev["fase"]):
+                fases.append(ev["fase"])
+            return f.pose[0] > 1.2 or ad.estado == "ALINEAR"
+        estados, vys = self._correr(f, ad, 1500, fin)
+        self.assertIn("EVITAR", estados)
+        self.assertEqual(fases[:3], ["elegir", "girar", "pasar"])
+        self.assertNotIn("ESCAPAR", estados)
+        self.assertNotIn("BUSCAR", estados)                   # vuelve directo a la puerta
+        self.assertTrue(all(abs(v) < 1e-9 for v in vys))
+        self.assertGreater(f.pose[0], 1.0)                    # paso el obstaculo
+        self.assertGreater(abs(f.pose[1]), 0.15)              # rodeandolo
+
+    def test_alinear_sin_ver_la_puerta_reubica_desde_lejos(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, mirar_s=0.2, asentar_s=0.0)
+        ad.paso()
+        ad._psi_giro = 0.0
+        ad._a_puerta(self._puerta(c=(0.9, 0.0)), f.pose_odom(), "(prueba)")
+        ad.cambiar("ATRAVESAR", "prueba")                     # pasa por ALINEAR; la vision no ve nada
+        self.assertEqual(ad.estado, "ALINEAR")
+        estados, _ = self._correr(f, ad, 2000, lambda: "REUBICAR" in [ad.estado] and ad._ru["sub"] == "mirar")
+        self.assertIn("REUBICAR", estados)
+        self.assertGreater(math.dist(f.pose[:2], ad.puerta["c"]), 1.2)   # retrocedio a mirar desde lejos
+
+    def test_puerta_perdida_de_cerca_reubica(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True)
+        ad.paso()
+        ad._psi_giro = 0.0
+        ad._a_puerta(self._puerta(c=(1.6, 0.0)), f.pose_odom(), "(prueba)")
+        ad._visto = time.monotonic() - 5                      # no la ve hace rato
+        estados, _ = self._correr(f, ad, 400, lambda: ad.estado == "REUBICAR")
+        self.assertEqual(ad.estado, "REUBICAR")
 
 
 if __name__ == "__main__":
