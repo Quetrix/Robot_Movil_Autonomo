@@ -132,6 +132,60 @@ class TestAdentro(unittest.TestCase):
         self.assertGreaterEqual(ad._ini_n, 2)               # avanzo, miro, avanzo otra vez
         self.assertAlmostEqual(f.pose[2], ad._rumbo_ini, delta=0.3)
 
+    def _puerta(self, c=(2.0, 0.3), u=0.0):
+        return {"c": c, "u": u, "conos": [], "t": time.monotonic()}
+
+    def test_alinea_quieto_frente_a_la_puerta_antes_de_cruzar(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, mirar_s=0.2, asentar_s=0.0)
+        ad.paso()
+        ad._psi_giro = 0.0
+        ad._a_puerta(self._puerta(), f.pose_odom(), "(prueba)")
+        estados = []
+        for _ in range(1500):
+            ad.puerta["t"] = time.monotonic()
+            ad.paso()
+            f.mover()
+            time.sleep(0.003)
+            if not estados or estados[-1] != ad.estado:
+                estados.append(ad.estado)
+            if ad.estado == "ATRAVESAR":
+                break
+        self.assertIn("ALINEAR", estados)
+        self.assertEqual(ad.estado, "ATRAVESAR")
+        av, lat, rel, _ = ad._geo(f.pose_odom())
+        self.assertLess(abs(lat), 0.08)                      # centrado con la puerta antes de cruzar
+        self.assertLess(abs(math.degrees(rel)), 10)          # de frente
+
+    def test_puerta_que_deja_de_verse_se_sigue_y_se_cruza(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, mirar_s=0.2, asentar_s=0.0)
+        ad.paso()
+        ad._psi_giro = 0.0
+        ad._a_puerta(self._puerta(c=(2.0, 0.0)), f.pose_odom(), "(prueba)")
+        ad.puerta["t"] = time.monotonic() - 10                # la camara ya no la ve
+        cruzo = False
+        for _ in range(3000):
+            ad.paso()
+            f.mover()
+            time.sleep(0.003)
+            if ad.cruzadas:
+                cruzo = True
+                break
+            if ad.estado in ("BUSCAR", "BARRIDO"):
+                break
+        self.assertTrue(cruzo, ad.estado)
+
+    def test_tras_cruzar_p4_gira_60_a_la_derecha_respecto_de_la_puerta(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True)
+        ad.paso()
+        ad._psi_giro = 0.0
+        ad.puerta = self._puerta(u=0.2)
+        ad.cruzadas.append((0.0, 0.0))
+        ad._puerta_cruzada(f.pose_odom())
+        self.assertEqual(ad.k, 1)
+        ad._a_buscar("(avance)", f.pose_odom())
+        self.assertEqual(ad.estado, "GIRO_INICIAL")
+        self.assertAlmostEqual(ad._psi_giro, envolver(0.2 - math.radians(60)), places=6)
+
     def _barrido_con_cono(self, **kw):
         f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, mirar_s=5.0, **kw)
         ad.cambiar("BARRIDO", "prueba")

@@ -1,6 +1,6 @@
 # Estado del robot — documento de traspaso
 
-**Última actualización:** 1 dic 2026, 23:50 (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
+**Última actualización:** 1 dic 2026, 18:30 (entradas de la noche abajo) (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
 
 Este archivo es el punto de partida para cualquiera del equipo que trabaje con el robot. Dice qué funciona, qué falta, cómo conectarse y qué cuidar. **Cada prueba o cambio se anota aquí** (ver [cómo mantenerlo](#cómo-mantener-este-documento)). El paso a paso de cada prueba está en [`Proyecto_Final/GUIA_PRUEBAS.md`](Proyecto_Final/GUIA_PRUEBAS.md); la arquitectura, el protocolo y el pinout, en [`Proyecto_Final/README.md`](Proyecto_Final/README.md).
 
@@ -229,6 +229,8 @@ Después de cada prueba o cambio:
 Lo más reciente arriba.
 
 ### 1 dic 2026
+
+- **18:30 — Adentro: alinearse con cada puerta, no soltarla, y girar 60 a la derecha tras P4.** Ruta: tras P3 gira 60 izquierda, avanza y mira, cruza P4; al salir de P4 gira **60 a la derecha** respecto de la normal de P4 (`--giro-p4 -60`) y busca P5 igual (avanza un poco y mira al frente); tras P5 `--giro-p5` (0 por defecto, falta definir) y busca el ArUco. Nuevo estado **ALINEAR** antes de ATRAVESAR: va a 0.7 m delante del centro (`--d-aprox`), de frente y centrado (±5 cm `--tol-lateral`, ±7° `--tol-alinear`, a ≤0.18 m/s), se queda quieto mirando la puerta, corrige (hasta 2 veces) y recien cruza; `--sin-alinear` lo quita. **No soltar la puerta**: una puerta confirmada a menos de `--d-memoria` 3 m que la camara deja de ver se sigue por odometria y se cruza (antes volvia a BUSCAR). Sim `total --sim`: P4 y P5 alineadas y cruzadas, 0 choques, llega al ArUco. 179 pruebas. Sin probar en el robot.
 
 - **23:50 — Afuera sin barrido antes de P3; Adentro avanza y mira en vez de barrer.** (1) Afuera: el barrido de ajuste tras el giro a la izquierda no servia en el robot: queda APAGADO (`--barrido-ajuste ""` por defecto; `2` lo vuelve a prender). Tras ese giro (`--sin-barrido-giro 2`) VERIFICAR solo mira al frente, se acomoda con la puerta si la ve y sigue por odometria si no; no barre. Tras el giro 1 (derecha) todo igual que en `afuera-v1`. (2) Adentro: el robot detectaba los conos a 60 pero al barrer a los lados se perdia. Ahora tras el giro de 60 avanza `--avance-inicial` 0.5 m por ese rumbo, mira al frente y, si ve un cono o puerta, lo sigue (cono: va a el y busca su puerta). Si no ve nada avanza 1 m mas y mira otra vez, sin barrer, hasta `--avances-ini` 4 veces; despues vuelve al barrido normal. Solo en la primera busqueda (hasta el primer cono o puerta). Pruebas nuevas en `test_adentro.py`; 176 en verde. Sin probar en el robot.
 
