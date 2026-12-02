@@ -601,7 +601,10 @@ class Adentro(EA.Explorador):
             return self._a_escapar("%d esquives para el mismo objetivo: lo dejo %.0f s y exploro" % (
                 self.esquives - 1, self.a.olvido_s), pose)
         self._previo = self.estado
-        self._ev = {"fase": "elegir", "atras": 0, "t0": time.monotonic(), "r0": self.odom.recorrido}
+        # pegado (< --d-critico): primero atras; girar en el sitio con la esquina tocando lo traba
+        # (2 dic 102158: caja a 0.01 m, giro -20 y 4 s atascado)
+        self._ev = {"fase": "atras" if libre < self.a.d_critico else "elegir", "atras": 0,
+                    "t0": time.monotonic(), "r0": self.odom.recorrido}
         self._foto("obstaculo")
         self.cambiar("EVITAR", "algo a %.2f m (%d lecturas) -> desvio" % (libre, n))
         return True
@@ -663,6 +666,8 @@ class Adentro(EA.Explorador):
             return
         if ev["fase"] == "atras":
             if hecho >= self.a.d_atras_desvio or t > 2.0 or getattr(self.perc, "ir_trasero", False):
+                if ev["atras"] == 0:
+                    self.reg.evento("ADENTRO desvio: estaba pegado, retrocedi %.2f m antes de elegir" % hecho)
                 ev.update(fase="elegir", t0=ahora, r0=self.odom.recorrido)
                 return
             self.cmd = (-self.a.v_desvio, 0.0, 0.0)

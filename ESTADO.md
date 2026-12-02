@@ -291,6 +291,8 @@ Lo más reciente arriba.
 
 ### 2 dic 2026
 
+- **10:40 — Corrida 102158 y desvío pegado.** Afuera completo (8 correcciones, P2 anclada, P3 con REUBICAR y cruzada a −0.01 m); el giro derecha tras P1 se trabó 4 s en el piso irregular (PWM 205–225, sin girar) y hubo que moverlo: girar antes, `--tramos 3.2,...` o anclado a P1 con `--tras-puerta "0.3,1.96,1.4"`. Adentro: caja detectada a 0.01 m, el desvío giró en el sitio con la esquina tocando y quedó atascado. Ahora, si EVITAR arranca con algo a menos de `--d-critico` (0.12 m), primero retrocede `--d-atras-desvio` y después elige rumbo. 156 pruebas.
+
 - **10:20 — Estacionar frente al ArUco y no cruzar torcido.** Corridas en el sitio: 093725 (afuera completo; P3 oscura con exposición fija), 094929 (obstáculo bajo y robot levantado a mano: cruzó una P4 fantasma por memoria), 100447 (recorrido completo en 158 s; ALINEAR de P4 venció el tope y cruzó a −48°). Cambios en `adentro.py`: (1) IR_ARUCO, a menos de `--d-estacionar` 1.6 m y con la normal del marcador estable (≥ 5 lecturas, dispersión < ~25°), **estaciona como con las puertas**: punto a `--d-estacionar-punto` 0.75 m sobre la normal, gira de frente a la pared y avanza recto corrigiendo el lateral con el rumbo hasta el paro del TF-Luna (tope `--estacionar-max-s` 12 s; `--sin-estacionar` = lo anterior; sin normal confiable se acerca como antes). (2) ALINEAR no pasa a ATRAVESAR con más de 20° respecto de la normal: gira a la normal y vuelve a mirar (máx. 2 veces). Sim: termina a 1 cm del eje del marcador y a −90° exactos. 155 pruebas. Para avanzar 1 m más tras P3 (sillas): `--tramos 3.5,6.3,2.7 --tras-puerta ",1.96,1.4" --giro-inicial 65` (65 ESTIMADO con lo visto en 100447: P4 a 3.84 m y −23° tras girar 72).
 
 ### 1 dic 2026

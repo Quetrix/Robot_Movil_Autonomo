@@ -555,6 +555,27 @@ class TestAdentro(unittest.TestCase):
         self.assertGreater(f.pose[0], 1.0)                    # paso el obstaculo
         self.assertGreater(abs(f.pose[1]), 0.15)              # rodeandolo
 
+    def test_pegado_al_obstaculo_retrocede_antes_de_girar(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True)
+        ad.paso()
+        ad._psi_giro = 0.0
+        ad._a_puerta(self._puerta(c=(3.0, 0.0)), f.pose_odom(), "(prueba)")
+        ad._libre = lambda pose, d: 0.05 if abs(d) < 0.3 and pose[0] > -0.1 else 9.0
+        ad.paso()
+        self.assertEqual(ad.estado, "EVITAR")
+        self.assertEqual(ad._ev["fase"], "atras")
+        fases = []
+        for _ in range(200):
+            ad.paso()
+            if ad._ev and (not fases or fases[-1] != ad._ev["fase"]):
+                fases.append(ad._ev["fase"])
+            f.mover()
+            time.sleep(0.003)
+            if "girar" in fases:
+                break
+        self.assertEqual(fases[:2], ["atras", "elegir"])
+        self.assertLess(f.pose[0], -0.08)                         # retrocedio antes de girar
+
     def test_alinear_sin_ver_la_puerta_reubica_desde_lejos(self):
         f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, mirar_s=0.2, asentar_s=0.0)
         ad.paso()
