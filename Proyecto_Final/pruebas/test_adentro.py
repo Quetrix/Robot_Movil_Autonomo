@@ -214,6 +214,46 @@ class TestAdentro(unittest.TestCase):
         self.assertEqual(ad.estado, "BUSCAR")
         self.assertLess(f.pose[0], 0.5)                       # retrocedio poco y avanzo ~0.4
 
+    def test_tras_esquivar_vuelve_a_la_puerta_cercana_no_barre(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True)
+        ad.paso()
+        ad._psi_giro = 0.0
+        ad._a_puerta(self._puerta(c=(1.5, 0.0)), f.pose_odom(), "(prueba)")
+        ad._a_buscar("(esquive: 0.40 m recto)", f.pose_odom())        # fin de un esquive
+        self.assertEqual(ad.estado, "ACERCARSE")
+        self.assertAlmostEqual(ad.puerta["c"][0], 1.5)
+
+    def test_puerta_lejana_no_compite_con_la_cercana(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True)
+        ad.paso()
+        ad._a_puerta(self._puerta(c=(1.2, 0.0)), f.pose_odom(), "(prueba)")
+        lejos = {"c": (3.5, 1.0), "u": 0.0, "conos": [], "t": 0, "dist": 3.6}
+        cerca = {"c": (1.25, 0.05), "u": 0.0, "conos": [], "t": 0, "dist": 1.25}
+        import explorar_aula as EA
+        orig = EA.Explorador._ver
+        EA.Explorador._ver = lambda self, pose: ([lejos, cerca], True)
+        try:
+            puertas, _ = ad._ver(f.pose_odom())
+        finally:
+            EA.Explorador._ver = orig
+        self.assertEqual([p["c"] for p in puertas], [cerca["c"]])
+
+    def test_alinear_no_escapa_por_atasco(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, mirar_s=0.2, asentar_s=0.0)
+        ad.paso()
+        ad._psi_giro = 0.0
+        ad._a_puerta(self._puerta(c=(1.0, 0.2)), f.pose_odom(), "(prueba)")
+        ad.cambiar("ATRAVESAR", "prueba")                   # pasa por ALINEAR
+        self.assertEqual(ad.estado, "ALINEAR")
+        for _ in range(300):                                 # ruedas trabadas: no se mueve nada
+            ad.puerta["t"] = time.monotonic()
+            ad.paso()
+            time.sleep(0.02)
+            self.assertNotIn(ad.estado, ("ESCAPAR", "BUSCAR", "BARRIDO"))
+            if ad.estado == "ATRAVESAR":
+                break
+        self.assertEqual(ad.estado, "ATRAVESAR")
+
     def _barrido_con_cono(self, **kw):
         f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, mirar_s=5.0, **kw)
         ad.cambiar("BARRIDO", "prueba")

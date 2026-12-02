@@ -1,6 +1,6 @@
 # Estado del robot — documento de traspaso
 
-**Última actualización:** 1 dic 2026, 18:45 (entradas de la noche abajo) (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
+**Última actualización:** 1 dic 2026, 19:15 (entradas de la noche abajo) (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
 
 Este archivo es el punto de partida para cualquiera del equipo que trabaje con el robot. Dice qué funciona, qué falta, cómo conectarse y qué cuidar. **Cada prueba o cambio se anota aquí** (ver [cómo mantenerlo](#cómo-mantener-este-documento)). El paso a paso de cada prueba está en [`Proyecto_Final/GUIA_PRUEBAS.md`](Proyecto_Final/GUIA_PRUEBAS.md); la arquitectura, el protocolo y el pinout, en [`Proyecto_Final/README.md`](Proyecto_Final/README.md).
 
@@ -229,6 +229,8 @@ Después de cada prueba o cambio:
 Lo más reciente arriba.
 
 ### 1 dic 2026
+
+- **19:15 — Adentro: no soltar la puerta cercana (prueba del equipo, P4).** En la prueba el robot llegaba a P4, la reconocia entera, empezaba a alinearse, barria, veia P5 y se iba hacia ella. Causas en el codigo: (a) cerca de la puerta el IR frontal (KY-032) ve los conos de la puerta como obstaculo -> EVITAR, y el esquive terminaba en BUSCAR, que olvida la puerta; (b) en ALINEAR las correcciones son chicas, las ruedas no arrancan y el vigilante de atasco (3 s) lo mandaba a ESCAPAR -> BUSCAR; (c) en el barrido gana la primera puerta confirmada, aunque sea la lejana. Cambios: la puerta objetivo confirmada queda en memoria hasta cruzarla; tras esquivar/escapar/perderla vuelve a ELLA (hasta `--retomar-max` 3 veces) si esta a menos de `--d-memoria` 3 m; mientras hay una puerta objetivo cerca, una puerta mas lejana no se toma; a menos de `--d-puerta-cerca` 1.2 m de la puerta el IR frontal no cuenta (el TF-Luna sigue, ignorando los conos de la puerta); ALINEAR no dispara atasco, se mueve a ≥0.15 m/s (`--v-alinear-min`) y si no se pudo mover cruza igual; un esquive a mitad del cruce termina el cruce. 3 corridas sim adentro: 0 choques, llega al ArUco. 183 pruebas. Sin probar en el robot.
 
 - **18:45 — Adentro: esquive nuevo (atras, de lado, recto, buscar).** Con un obstaculo al frente: retrocede muy poco (`--d-atras` 0.08 m), se corre de lado puro (90°, al lado mas libre, sin girar) hasta que al frente deja de detectarlo (3 lecturas con > `--d-obst`+0.15 m libres), avanza recto `--d-pasar` 0.4 m por el rumbo que traia y vuelve a BUSCAR mirando primero hacia la puerta o cono que llevaba. Si de un lado no hay lugar (o pasa de `--max-lateral` 0.8 m) prueba el otro; sin salida: ESCAPAR. Si en el tramo recto vuelve a detectar algo, repite atras/lado. `--esquive-viejo` vuelve al diagonal de explorar_aula. Sim adentro con obstaculos: 3 esquives, 0 choques, llega al ArUco. 180 pruebas. Sin probar en el robot.
 
