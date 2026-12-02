@@ -277,7 +277,7 @@ class TestAdentro(unittest.TestCase):
         self.assertEqual(len(ad.cruzadas), n0 + 1)
 
     def test_un_cono_de_p5_se_vuelve_puerta_hacia_el_centro_esperado(self):
-        f, ad = nuevo(pose=(0.0, 0.0, 0.0))
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_pareja=True)
         ad.paso()
         ad._psi_giro = 0.0
         ad.anclar_mapa(f.pose_odom())
@@ -293,13 +293,60 @@ class TestAdentro(unittest.TestCase):
         self.assertLess(math.dist(ad.puerta["c"], e), 0.05)  # va al centro de la puerta, no al cono
 
     def test_cono_solo_va_al_cono(self):
-        f, ad = nuevo(pose=(0.0, 0.0, 0.0), cono_solo=True)
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), cono_solo=True, sin_pareja=True)
         ad.paso()
         ad._psi_giro = 0.0
         ad.anclar_mapa(f.pose_odom())
         ad.k = 1
         ad._a_cono(ad.esperado["P5"], f.pose_odom(), "(prueba)")
         self.assertIsNotNone(ad.cono)
+
+    def _camara(self, f, conos):
+        """Camara falsa: conos (odom) a menos de 3.5 m dentro de +-30 grados."""
+        out = []
+        for c in conos:
+            x, y = O.a_local(f.pose_odom(), c)
+            d = math.hypot(x, y)
+            if 0.15 < d < 3.5 and abs(math.atan2(y, x)) < math.radians(30):
+                out.append({"xr": x, "yr": y, "dist": d, "rumbo": math.atan2(y, x)})
+        f.resultado = {"t": time.monotonic(), "aruco": None, "conos": out}
+
+    def test_cono_solo_de_p5_retrocede_y_busca_la_pareja(self):
+        """2 dic 12:58: con un solo cono de P5 a la vista se acercaba a el hasta chocarlo. Ahora retrocede, gira
+        hacia el centro probable, ve la pareja y va a la puerta (no al cono)."""
+        f, ad = nuevo(pose=(1.2, 0.0, 0.0), sin_mapa=True, mirar_s=0.3, asentar_s=0.1)
+        ad.paso()
+        ad.k, ad._linea, ad.inicial = 1, ((0.0, 0.0), 0.0), False
+        conos = [(2.0, 0.0175), (2.0, -0.6175)]               # P5 en (2.0, -0.30): de aqui solo se ve el izquierdo
+        self._camara(f, conos)
+        ad._a_cono(conos[0], f.pose_odom(), "(prueba)")
+        self.assertEqual(ad.estado, "PAREJA")
+        x_min, estados = 9.0, []
+        for _ in range(1500):
+            self._camara(f, conos)
+            ad.paso()
+            f.mover()
+            time.sleep(0.003)
+            x_min = min(x_min, f.pose[0])
+            if not estados or estados[-1] != ad.estado:
+                estados.append(ad.estado)
+            if ad.puerta is not None:
+                break
+        self.assertIsNotNone(ad.puerta)
+        self.assertLess(math.dist(ad.puerta["c"], (2.0, -0.3)), 0.06)   # la puerta de verdad, no una deducida
+        self.assertLess(x_min, 1.05)                                      # retrocedio para verla
+        self.assertGreater(x_min, 1.2 - 0.85)                             # sin pasarse del tope
+        self.assertTrue(all(math.dist(f.pose[:2], c) > 0.3 for c in conos))
+
+    def test_tras_p4_vuelve_a_la_recta_despues_de_un_desvio(self):
+        f, ad = nuevo(pose=(0.0, 0.4, 0.0), sin_mapa=True, d_explorar=3.0)
+        ad.paso()
+        ad.k, ad._linea, ad._rumbo_ini, ad.inicial = 1, ((0.0, 0.0), 0.0), 0.0, True
+        ad._yaw_av, ad._r0, ad._sigue_linea = 0.0, f.recorrido, True
+        ad.cambiar("AVANZAR_B", "(prueba)")
+        self._correr(f, ad, 600, lambda: f.pose[0] > 2.0)
+        self.assertLess(abs(f.pose[1]), 0.12)                 # corrido 0.4 m tras un desvio: volvio a la recta
+        self.assertLess(abs(f.pose[2]), math.radians(15))
 
     def _barrido_con_cono(self, **kw):
         f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, mirar_s=5.0, **kw)

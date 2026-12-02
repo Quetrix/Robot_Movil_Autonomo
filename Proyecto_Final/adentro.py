@@ -66,7 +66,7 @@ import mapa
 import odometria as O
 from odometria import a_global, a_local, envolver
 
-ESTADOS_PROPIOS = ("GIRO_INICIAL", "ALINEAR", "IR_ARUCO", "REUBICAR", "FIN")
+ESTADOS_PROPIOS = ("GIRO_INICIAL", "ALINEAR", "IR_ARUCO", "REUBICAR", "PAREJA", "FIN")
 OBJETIVOS = ("P4", "P5", "FIN")
 
 
@@ -93,6 +93,10 @@ class Adentro(EA.Explorador):
         self.descartes = 0
         self.inicial = True                # primera busqueda: sin croquis, por el rumbo del giro inicial
         self._rumbo_ini = None
+        self._linea = None                 # tras P4: (punto, rumbo) en odom de la recta hacia P5 (se vuelve a ella)
+        self._sigue_linea = False          # AVANZAR_B va por esa recta
+        self._pa = None                    # PAREJA: cono solo de P5, busca su pareja desde lejos
+        self._parejas_probadas = []
         self._ini_n = 0                    # avances de la primera busqueda (sin barrer)
         self._giro_pend = None             # (rumbo, grados) del giro tras la puerta recien cruzada
         self._giro_txt = None
@@ -276,8 +280,10 @@ class Adentro(EA.Explorador):
                 self.exploraciones += 1
                 self._ini_n += 1
                 self._yaw_av, self._r0, self._t_av = self._rumbo_ini, self.odom.recorrido, None
+                self._sigue_linea = self._linea is not None and self.k == 1
                 return self.cambiar("AVANZAR_B", "%s; sigo por el rumbo del giro inicial (%.2f m libres)" % (
                     motivo, min(libre, 9.99)))
+        self._sigue_linea = False
         e = self._esperado_obj()
         media_vuelta = (self.exploraciones + 1) % self.a.giro_cada == 0
         if e is not None and not media_vuelta and math.dist(e, pose[:2]) > 0.6:
@@ -294,7 +300,8 @@ class Adentro(EA.Explorador):
 
     def _sin_barrer(self):
         """Primera busqueda: tras el giro inicial solo avanza y mira al frente (sin barrer a los lados)."""
-        return self.inicial and self._rumbo_ini is not None and 0 < self._ini_n <= self.a.avances_ini
+        n = self.a.avances_p5 if (self.k == 1 and self._linea is not None) else self.a.avances_ini
+        return self.inicial and self._rumbo_ini is not None and 0 < self._ini_n <= n
 
     def _avanzar_b(self, ahora, pose, puertas, hubo):
         d0 = self.a.d_explorar
@@ -302,6 +309,13 @@ class Adentro(EA.Explorador):
             self.a.d_explorar = self.a.avance_inicial          # el primer avance es corto
         # el obstaculo al explorar tambien pide --obst-n lecturas seguidas (1 dic, 211159: un punto suelto
         # justo tras el giro inicial lo mando a ESCAPAR)
+        if self._sigue_linea and self._linea is not None and self.k == 1:
+            # tras P4 (2 dic 12:58): vuelve suave a la recta de salida de P4 (alli esta P5) tras cada desvio
+            (lx0, ly0), psi = self._linea
+            lat = -math.sin(psi) * (pose[0] - lx0) + math.cos(psi) * (pose[1] - ly0)
+            self._yaw_av = envolver(psi + CP.saturar(math.atan2(-lat, self.a.d_vuelta_linea), math.radians(25)))
+            if abs(lat) > 0.05:
+                self.nota = "recta hacia P5: %+.2f m de lado" % lat
         if not self.a.holonomico:
             # obstaculo al explorar (2 dic 123815: tras P4 quedo frente a una caja, barrio pegado a ella 17 s y
             # despues giraba en el sitio sin moverse 45 s): DESVIO como con una puerta: (atras si esta pegado,)
@@ -334,6 +348,109 @@ class Adentro(EA.Explorador):
         if getattr(self, "_forzar_libre", False):           # lectura sin confirmar (ver _avanzar_b)
             return max(self._libre_real(pose, direccion), self.a.d_obst)
         return self._libre_real(pose, direccion)
+
+    # ------------------------------------------------------------ PAREJA: un cono solo de P5
+    # 2 dic 12:58: viendo un solo cono de P5 iba hacia el (o hacia una puerta deducida del lado equivocado, cuyos
+    # conos la falda ignora) y termino chocando el cono izquierdo. De cerca hay MENOS chance de ver la pareja (campo
+    # de 60 grados). Ahora: retrocede hasta tener el cono a --d-pareja, gira hacia donde estaria el centro de la
+    # puerta (primero la hipotesis mas probable: la que no exigiria ver ya el otro cono; empate: el lado del cono
+    # respecto de la recta de salida de P4) y mira quieto; con la pareja a la vista sigue como con cualquier puerta.
+    def _a_pareja(self, c, pose, motivo):
+        d = math.dist(pose[:2], c)
+        self.puerta, self.cono = None, None
+        self._pa = {"sub": "atras" if d < self.a.d_pareja else "mirar", "t": time.monotonic(), "c": c, "obs": 0,
+                    "probadas": [], "retro": 0.0, "p0": pose[:2], "intentos": 0, "hacia": None}
+        self.reg.evento("ADENTRO un solo cono de P5 a %.2f m: busco su pareja%s" % (
+            d, " (retrocedo a %.1f m)" % self.a.d_pareja if d < self.a.d_pareja else ""))
+        return self.cambiar("PAREJA", "cono solo %s a %.2f m: busco la pareja desde lejos" % (motivo, d))
+
+    def _pareja_fallo(self, pose, motivo):
+        pa = self._pa
+        self._parejas_probadas.append(pa["c"])
+        self._pa = None
+        self.reg.evento("ADENTRO pareja no encontrada (%s): sigo con el cono como antes" % motivo)
+        return self._a_cono(pa["c"], pose, "(sin pareja)")
+
+    def _hipotesis_pareja(self, pose, c):
+        """[(se_veria, no_es_la_previa, izq, centro)] ordenadas: primero la mas probable."""
+        ref = self._linea[1] if self._linea else pose[2]
+        nl = (-math.sin(ref), math.cos(ref))
+        if self._linea:
+            (x0, y0), _ = self._linea
+            lat = nl[0] * (c[0] - x0) + nl[1] * (c[1] - y0)
+        else:
+            lat = a_local(pose, c)[1]
+        prior = lat > 0                                    # a la izquierda de la recta: es el cono izquierdo
+        h = config.CONO_SEPARACION_M / 2
+        out = []
+        for izq in (True, False):
+            sg = -1 if izq else 1
+            centro = (c[0] + sg * h * nl[0], c[1] + sg * h * nl[1])
+            otro = (c[0] + 2 * sg * h * nl[0], c[1] + 2 * sg * h * nl[1])
+            ox, oy = a_local(pose, otro)
+            se_veria = abs(math.atan2(oy, ox)) < math.radians(config.CAMARA_FOV_H_DEG / 2 - 3) and 0.3 < math.hypot(ox, oy) < 3.0
+            out.append((se_veria, izq != prior, izq, centro))
+        out.sort(key=lambda t: (t[0], t[1]))
+        return out
+
+    def _pareja(self, ahora, pose, puertas, hubo):
+        pa = self._pa
+        if pa is None:
+            return self._a_buscar("(pareja sin cono)", pose)
+        if hubo and puertas:                               # la pareja a la vista: puerta normal (ALINEAR, etc.)
+            p = min(puertas, key=lambda p: math.dist(p["c"], pa["c"]))
+            if math.dist(p["c"], pa["c"]) < 0.6:
+                pa["obs"] += 1
+                if pa["obs"] >= 2:
+                    self._pa = None
+                    self.reg.evento("ADENTRO pareja encontrada: puerta a %.2f m" % math.dist(pose[:2], p["c"]))
+                    return self._a_puerta(p, pose, "(pareja del cono encontrada)")
+        if hubo and abs(self._wz_prev) < config.VISION_WZ_MAX * 2:
+            k = self._cono_cercano(pose)
+            if k is not None and math.dist(k, pa["c"]) < 0.4:
+                pa["c"] = (pa["c"][0] + 0.5 * (k[0] - pa["c"][0]), pa["c"][1] + 0.5 * (k[1] - pa["c"][1]))
+        d = math.dist(pose[:2], pa["c"])
+        t = ahora - pa["t"]
+        if ahora - self.t_estado > self.a.pareja_max_s:
+            return self._pareja_fallo(pose, "%.0f s" % self.a.pareja_max_s)
+        if pa["sub"] == "atras":
+            hecho = math.dist(pose[:2], pa["p0"])
+            if (d >= self.a.d_pareja or pa["retro"] + hecho >= self.a.retro_pareja_max or t > 4.0
+                    or getattr(self.perc, "ir_trasero", False)):
+                pa["retro"] += hecho
+                pa.update(sub="mirar", t=ahora)
+                return
+            mira = pa["hacia"] or pa["c"]
+            mx, my = a_local(pose, mira)
+            self.cmd = (-max(self.a.v_lenta, self.a.v_alinear_min), 0.0, CP.saturar(self.a.k_rumbo * math.atan2(my, mx), 1.0))
+            self.nota = "pareja: retrocedo, cono a %.2f m" % d
+            return
+        if pa["sub"] == "apuntar":
+            hx, hy = a_local(pose, pa["hacia"])
+            err = math.atan2(hy, hx)
+            if abs(err) < math.radians(6) or t > 3.0:
+                pa.update(sub="mirar", t=ahora)
+                return
+            self.cmd = (0.0, 0.0, self._w(err))
+            self.nota = "pareja: giro %+.0f grados hacia el centro probable" % math.degrees(err)
+            return
+        # mirar quieto
+        self.cmd = (0.0, 0.0, 0.0)
+        self.nota = "pareja: mirando (cono a %.2f m)" % d
+        if t < self.a.asentar_s + max(1.0, self.a.mirar_s):
+            return
+        pa["intentos"] += 1
+        hip = [h for h in self._hipotesis_pareja(pose, pa["c"]) if h[2] not in pa["probadas"]]
+        if hip and pa["intentos"] <= 4:
+            _, _, izq, centro = hip[0]
+            pa["probadas"].append(izq)
+            pa.update(sub="apuntar", t=ahora, hacia=centro)
+            self.reg.evento("ADENTRO pareja: supongo el cono %s, miro hacia el centro" % ("izquierdo" if izq else "derecho"))
+            return
+        if pa["retro"] < self.a.retro_pareja_max - 0.1 and d < self.a.d_pareja + 0.4 and pa["intentos"] <= 4:
+            pa.update(sub="atras", t=ahora, p0=pose[:2], probadas=[])
+            return
+        return self._pareja_fallo(pose, "%d miradas" % pa["intentos"])
 
     # ------------------------------------------------------------ memoria de obstaculos
     # Los puntos de la falda vencen a los 1.2 s y el TF-Luna no mide a menos de ~0.2 m: pegado a una caja,
@@ -381,12 +498,14 @@ class Adentro(EA.Explorador):
         return min(super()._libre(pose, direccion), self._libre_mem(pose, direccion))
 
     def _vigilar(self, ahora, pose):
-        if self.estado in ("ALINEAR", "REUBICAR"):         # correcciones chicas / con tope propio: no ESCAPAR
+        if self.estado in ("ALINEAR", "REUBICAR", "PAREJA"):   # correcciones chicas / con tope propio: no ESCAPAR
             self._avance = (ahora, self.odom.recorrido)
             return
         return super()._vigilar(ahora, pose)
 
     def _a_cono(self, c, pose, motivo):
+        if self.k == 1 and self.a.pareja and not any(math.dist(c, q) < 0.5 for q in self._parejas_probadas):
+            return self._a_pareja(c, pose, motivo)
         self.inicial, self._giro_pend = False, None
         p = self._puerta_de_un_cono(c, pose)
         if p is not None:                                  # un solo cono de la puerta buscada: la puerta se deduce
@@ -1036,6 +1155,8 @@ class Adentro(EA.Explorador):
         err = envolver(self._psi_giro - pose[2])
         if abs(err) <= max(math.radians(3), self.sobrepaso_rad) or ahora - self.t_estado > 5.0:
             self._rumbo_ini = self._psi_giro
+            if self.k == 1 and self.a.linea_p5:               # tras P4 queda de frente a P5: recordar la recta
+                self._linea = (pose[:2], self._psi_giro)
             self.inicial, self._ini_n = True, 0          # busca por este rumbo: avanza un poco, mira al frente
             self.reg.evento("ADENTRO %s hecho (faltaban %+.1f grados al parar)" % (txt, math.degrees(err)))
             if self.a.avance_inicial > 0:
@@ -1281,6 +1402,15 @@ def opciones(p):
     h.add_argument("--castigo-lado", type=float, default=30.0,
                    help="desvio: grados de mas que 'cuesta' el lado no preferido (30: a la izquierda solo si a la derecha "
                         "hay que desviarse 35 grados mas o no hay espacio)")
+    h.add_argument("--sin-linea-p5", dest="linea_p5", action="store_false",
+                   help="tras P4 no recuerda la recta hacia P5 (solo el rumbo, como antes del 2 dic 13:30)")
+    h.add_argument("--d-vuelta-linea", type=float, default=1.2, help="tras P4: vuelve a la recta en esta distancia de avance, m")
+    h.add_argument("--avances-p5", type=int, default=8, help="tras P4: avances por la recta mirando al frente antes de barrer")
+    h.add_argument("--sin-pareja", dest="pareja", action="store_false",
+                   help="un cono solo de P5: ir hacia el como antes (sin buscar la pareja desde lejos)")
+    h.add_argument("--d-pareja", type=float, default=1.6, help="PAREJA: retrocede hasta tener el cono a esto, m")
+    h.add_argument("--retro-pareja-max", type=float, default=0.8, help="PAREJA: retroceso total maximo, m")
+    h.add_argument("--pareja-max-s", type=float, default=20.0, help="PAREJA: tope de tiempo, s")
     h.add_argument("--sin-desvio-explorar", dest="desvio_explorar", action="store_false",
                    help="explorando (AVANZAR_B) un obstaculo vuelve a mandar a BARRIDO en vez de al desvio (antes del 2 dic 13 h)")
     h.add_argument("--mem-obst-s", type=float, default=20.0, help="un obstaculo confirmado se recuerda esto, s (0 = no)")
