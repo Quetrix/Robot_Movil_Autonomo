@@ -303,6 +303,13 @@ class Adentro(EA.Explorador):
         # el obstaculo al explorar tambien pide --obst-n lecturas seguidas (1 dic, 211159: un punto suelto
         # justo tras el giro inicial lo mando a ESCAPAR)
         if not self.a.holonomico:
+            # obstaculo al explorar (2 dic 123815: tras P4 quedo frente a una caja, barrio pegado a ella 17 s y
+            # despues giraba en el sitio sin moverse 45 s): DESVIO como con una puerta: (atras si esta pegado,)
+            # rumbo libre de la falda, lo pasa y sigue explorando por el mismo rumbo
+            if abs(envolver(self._yaw_av - pose[2])) < math.radians(30):
+                self._meta_av = (pose[0] + 2.0 * math.cos(self._yaw_av), pose[1] + 2.0 * math.sin(self._yaw_av))
+                if self.a.desvio_explorar and self._bloqueado(pose, 0.0):
+                    return
             libre = self._libre(pose, 0.0)
             self._av_obst = getattr(self, "_av_obst", 0) + 1 if libre < self.a.d_obst else 0
             self._forzar_libre = 0 < self._av_obst < self.a.obst_n and libre >= self.a.d_critico
@@ -328,13 +335,50 @@ class Adentro(EA.Explorador):
             return max(self._libre_real(pose, direccion), self.a.d_obst)
         return self._libre_real(pose, direccion)
 
+    # ------------------------------------------------------------ memoria de obstaculos
+    # Los puntos de la falda vencen a los 1.2 s y el TF-Luna no mide a menos de ~0.2 m: pegado a una caja,
+    # tras girar en el sitio la falda decia "9.99 m libres" hacia ella y el robot volvia a apuntarle (2 dic
+    # 123815). Al confirmar un obstaculo se guardan sus puntos (en odom) --mem-obst-s segundos.
+    def _recordar_obstaculo(self, pose, direccion, libre):
+        if self.a.mem_obst_s <= 0:
+            return
+        ahora = time.monotonic()
+        nuevos = []
+        if self.falda is not None:
+            for x, y, _ in self.falda.puntos():
+                if math.hypot(x, y) < 0.8 and x > -0.1:
+                    nuevos.append(a_global(pose, (x, y)))
+        if not nuevos:                                     # solo el IR (o el TF ciego): un punto delante
+            d = config.ROBOT_LARGO_M / 2 + max(0.03, min(libre, 0.4) if libre != math.inf else 0.05)
+            nuevos.append(a_global(pose, (d * math.cos(direccion), d * math.sin(direccion))))
+        mem = [m for m in getattr(self, "_mem_obst", []) if ahora - m[0] < self.a.mem_obst_s]
+        mem += [(ahora, x, y) for x, y in nuevos]
+        self._mem_obst = mem[-300:]
+
+    def _libre_mem(self, pose, direccion):
+        mem = getattr(self, "_mem_obst", None)
+        if not mem:
+            return math.inf
+        ahora = time.monotonic()
+        self._mem_obst = mem = [m for m in mem if ahora - m[0] < self.a.mem_obst_s]
+        c, s = math.cos(direccion), math.sin(direccion)
+        borde = abs(c) * config.ROBOT_LARGO_M / 2 + abs(s) * config.ROBOT_ANCHO_M / 2
+        ancho = config.ROBOT_ANCHO_M + 0.06
+        libre = math.inf
+        for _, gx, gy in mem:
+            x, y = a_local(pose, (gx, gy))
+            a, b = c * x + s * y, -s * x + c * y
+            if a > 0 and abs(b) <= ancho / 2:
+                libre = min(libre, a - borde)
+        return libre
+
     def _libre_real(self, pose, direccion):
         """Cerca de la puerta objetivo el IR frontal (KY-032) ve los conos de la puerta: no cuenta como
         obstaculo (los conos ya se ignoran en el TF-Luna)."""
         if self.puerta is not None and self.estado in ("ACERCARSE", "ALINEAR", "ATRAVESAR") \
                 and math.dist(pose[:2], self.puerta["c"]) < self.a.d_puerta_cerca:
             return self.falda.pasillo(direccion, ignorar=self._ignorar(pose)) if self.falda is not None else math.inf
-        return super()._libre(pose, direccion)
+        return min(super()._libre(pose, direccion), self._libre_mem(pose, direccion))
 
     def _vigilar(self, ahora, pose):
         if self.estado in ("ALINEAR", "REUBICAR"):         # correcciones chicas / con tope propio: no ESCAPAR
@@ -592,6 +636,7 @@ class Adentro(EA.Explorador):
         if self._obst_n < self.a.obst_n and libre >= self.a.d_critico:
             return False
         n, self._obst_n = self._obst_n, 0
+        self._recordar_obstaculo(pose, direccion, libre)
         self.cmd = (0.0, 0.0, 0.0)
         self.esquives += 1
         if self.esquives > self.a.max_evitar:
@@ -616,6 +661,8 @@ class Adentro(EA.Explorador):
             return self.cono["c"]
         if self._previo == "IR_ARUCO" and self.marcador is not None:
             return self.marcador["c"]
+        if self._previo == "AVANZAR_B":
+            return getattr(self, "_meta_av", None)
         return None
 
     def _rumbo_desvio(self, pose):
@@ -713,12 +760,16 @@ class Adentro(EA.Explorador):
             else:
                 self.cono["t"] = time.monotonic()
             return self.cambiar("ACERCARSE", "(%s)" % motivo)
+        if self._previo == "AVANZAR_B":                    # explorando: sigue por el mismo rumbo, ya corrido de lado
+            self._r0 = self.odom.recorrido
+            return self.cambiar("AVANZAR_B", "(%s: sigo explorando)" % motivo)
         return self._a_buscar("(%s)" % motivo, pose)
 
     def _a_escapar(self, motivo, pose):
         """ESCAPAR de explorar_aula sin su fase lateral (no arranca) ni la reversa a ciegas (justo despues
         de P3 la pared queda detras; el IR trasero es lo unico que mira atras): gira en el sitio al lado mas
         libre (180 si todo el frente esta tapado) y vuelve a BUSCAR / a la puerta."""
+        self._recordar_obstaculo(pose, 0.0, self._libre_real(pose, 0.0))
         r = super()._a_escapar(motivo, pose)
         if not self.a.holonomico and self._esc is not None:
             self._esc["fase"] = "girar"
@@ -1221,6 +1272,9 @@ def opciones(p):
     h.add_argument("--d-libre-desvio", type=float, default=0.55, help="desvio: pasillo libre minimo del rumbo elegido, m")
     h.add_argument("--desvio-max", type=float, default=0.70, help="desvio: avance maximo por el rumbo libre antes de volver, m")
     h.add_argument("--v-desvio", type=float, default=0.25, help="desvio: velocidad, m/s")
+    h.add_argument("--sin-desvio-explorar", dest="desvio_explorar", action="store_false",
+                   help="explorando (AVANZAR_B) un obstaculo vuelve a mandar a BARRIDO en vez de al desvio (antes del 2 dic 13 h)")
+    h.add_argument("--mem-obst-s", type=float, default=20.0, help="un obstaculo confirmado se recuerda esto, s (0 = no)")
     h.add_argument("--d-atras-desvio", type=float, default=0.15, help="desvio sin rumbo libre: retrocede esto y vuelve a elegir, m")
     h.add_argument("--sin-estacionar", dest="estacionar", action="store_false",
                    help="al final solo se acerca al ArUco (sin alinearse de frente como con las puertas)")

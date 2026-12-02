@@ -555,6 +555,37 @@ class TestAdentro(unittest.TestCase):
         self.assertGreater(f.pose[0], 1.0)                    # paso el obstaculo
         self.assertGreater(abs(f.pose[1]), 0.15)              # rodeandolo
 
+    def test_obstaculo_explorando_lo_rodea_y_sigue_por_el_mismo_rumbo(self):
+        """2 dic 123815: tras P4, explorando, una caja enfrente: barria pegado a ella y giraba en el sitio sin
+        salir. Ahora: desvio (sin lateral) y sigue explorando por el mismo rumbo, sin BARRIDO ni ESCAPAR."""
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, d_explorar=3.0)
+        ad.paso()
+        ad.inicial, ad._giro_pend = False, None
+        ad._yaw_av, ad._r0 = 0.0, f.recorrido
+        ad.cambiar("AVANZAR_B", "(prueba)")
+        obst = (0.8, 0.0)
+        def libre(pose, d):
+            ox, oy = O.a_local(pose, obst)
+            a = math.cos(d) * ox + math.sin(d) * oy
+            b = -math.sin(d) * ox + math.cos(d) * oy
+            return a - 0.1 - 0.15 if a > 0 and abs(b) < 0.28 else 9.0
+        ad._libre_real = libre                                # (el filtro de --obst-n sigue activo)
+        estados, vys = self._correr(f, ad, 1500, lambda: f.pose[0] > 1.5)
+        self.assertIn("EVITAR", estados)
+        self.assertNotIn("BARRIDO", estados)
+        self.assertNotIn("ESCAPAR", estados)
+        self.assertEqual(estados[-1], "AVANZAR_B")             # sigue explorando
+        self.assertGreater(f.pose[0], 1.5)                    # paso la caja
+        self.assertTrue(all(abs(v) < 1e-9 for v in vys))
+
+    def test_recuerda_el_obstaculo_aunque_la_falda_lo_olvide(self):
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True)
+        ad.paso()
+        self.assertEqual(ad._libre_real(f.pose_odom(), 0.0), math.inf)
+        ad._recordar_obstaculo(f.pose_odom(), 0.0, 0.05)      # pegado: solo el IR (sin falda)
+        self.assertLess(ad._libre_real(f.pose_odom(), 0.0), 0.2)
+        self.assertEqual(ad._libre_real(f.pose_odom(), math.radians(90)), math.inf)   # al costado sigue libre
+
     def test_pegado_al_obstaculo_retrocede_antes_de_girar(self):
         f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True)
         ad.paso()
