@@ -1,6 +1,6 @@
 # Estado del robot — documento de traspaso
 
-**Última actualización:** 1 dic 2026, 21:30 (Adentro sin desplazamiento lateral, ver bitácora). Traspaso de la noche: [`TRASPASO_1DIC.md`](TRASPASO_1DIC.md) (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
+**Última actualización:** 1 dic 2026, 21:10 (calibraciones en git; antes, Adentro sin desplazamiento lateral, ver bitácora). Traspaso de la noche: [`TRASPASO_1DIC.md`](TRASPASO_1DIC.md) (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
 
 Este archivo es el punto de partida para cualquiera del equipo que trabaje con el robot. Dice qué funciona, qué falta, cómo conectarse y qué cuidar. **Cada prueba o cambio se anota aquí** (ver [cómo mantenerlo](#cómo-mantener-este-documento)). El paso a paso de cada prueba está en [`Proyecto_Final/GUIA_PRUEBAS.md`](Proyecto_Final/GUIA_PRUEBAS.md); la arquitectura, el protocolo y el pinout, en [`Proyecto_Final/README.md`](Proyecto_Final/README.md).
 
@@ -25,7 +25,7 @@ Marcas: ✅ hecho y verificado · 🟡 hecho sin verificar · ⬜ pendiente · �
 - ⬜ 5.2 Verificación del PI **en el piso** (`calibrar.py pi`). Puede pedir más impulso de arranque o subir `I_TERM_MAX`.
 - 🟡 **Adentro** con `robot_total.py adentro` / `total` (1 dic, rama `1Diciembre`): giro 72 izquierda, P4, P5, ArUco con paro por TF a 0.30 m. Probado por el equipo el 1 dic (cruza P4; EVITAR/ALINEAR se trababan porque el lateral no arranca). 21:30: todo Adentro sin lateral (desvío, ALINEAR diferencial, REUBICAR); simulado con el lateral bloqueado, falta en el robot.
 - ⬜ **Afuera** con `robot_total.py afuera` (1 dic, rama `1Diciembre`): 3.5 m → derecha → 6.3 m → izquierda → 2.0 m por odometría calibrada, mirando cada 1 m la puerta (o un cono) para corregir. Probado en simulación (cruza P1, P2 y P3 por el centro, 0 choques) y con 15 tests; falta en el robot. Pendiente: medir dónde girar respecto de P1 y cuánto entrar después de P3 (`--tras-puerta`).
-- ⬜ Calibración de odometría **por piso** con `robot_total.py calibrar` (1 dic, rama `1Diciembre`): avance 2 m (y 1 m), giro 90° a la derecha y a la izquierda por separado, validación y guardado en `calibracion_odometria.json`. Probado en simulación y con 18 tests; falta correrlo en el concreto de afuera. Todavía no lo usa ningún programa de navegación (lo usará la parte Afuera de `robot_total.py`, con `odometria.aplicar_calibracion(odom, "afuera")`).
+- ⬜ Calibración de odometría **por piso** con `robot_total.py calibrar` (1 dic, rama `1Diciembre`): avance 2 m (y 1 m), giro 90° a la derecha y a la izquierda por separado, validación y guardado en `calibracion_odometria.json`. Corrido afuera el 1 dic 17:18 (radio 0.03049, `l_der` 0.184, `l_izq` 0.173, 0.30 m/s); `calibracion_odometria.json` **en git desde el 1 dic**. La validación guardada tiene `real_m` 0.01 (mal escrito, se guardó igual); no se usa para navegar. Falta el piso `aula` (Adentro usa el de afuera).
 - 🟡 5.3 Odometría (`calibrar.py odometria`): `RADIO_RUEDA = 0.0306` (30 nov, en `config.py`). Falta `L_GEOM`: a 45 y 60 °/s el giro no completó media vuelta; repetir con el nuevo valor por defecto (120 °/s, se aborta solo si el robot no se mueve en 2 s). Después, `RADIO` y `L_GEOM` en `locomocion.ino` (difieren > 5 %) y recargar.
 - 🟡 Pisos de velocidad de rueda en la Pi (`enlaces.piso_rueda`, se aplican a todo comando): `V_RUEDA_MIN = 0.15` m/s (~47 RPM) para avanzar y `V_RUEDA_MIN_GIRO = 0.30` m/s (~94 RPM, 115 °/s) cuando el comando es sobre todo giro. Probado en simulación; falta verificar en el piso que el giro arranca. Si no, subir `V_RUEDA_MIN_GIRO` o `I_TERM_MAX` en `locomocion.ino`.
 - ⬜ Desvío lateral en recta: en los 2 m de la odometría se fue ligeramente a la derecha (sin medir cuánto).
@@ -35,7 +35,7 @@ Marcas: ✅ hecho y verificado · 🟡 hecho sin verificar · ⬜ pendiente · �
 - ✅ Firmware `perc-final-1.3` cargado. TF-Luna a 102 Hz con el servo barriendo (antes 25 Hz; ver bitácora).
 - ✅ 5.4 Anclas del servo: centro 1445 µs, ±60° en 1112/1778 µs. Coincide con las marcas de la placa.
 - ⬜ 5.5 Lag del barrido (`calibrar.py lag`).
-- 🟡 5.6 Sharp y TF-Luna calibrados el 30 nov. Si se hizo con `calibrar_sensores.py`, el resultado es `Proyecto_Final/calibracion.json` (no está en git) y debe estar en la carpeta de `main` de la Pi (`~/Robot_Movil_Autonomo/Proyecto_Final/`), no solo en `~/camera-calib`. `enlaces.py` lo aplica si existe.
+- 🟡 5.6 Sharp y TF-Luna calibrados (`calibrar_sensores.py`, 29 nov 18:23): `Proyecto_Final/calibracion.json`, **en git desde el 1 dic** (rama `1Diciembre`); `enlaces.py` lo aplica si existe. Sharp izquierdo con ajuste pobre (RMS 56 mm, contra 6 mm el derecho): recalibrarlo si hay tiempo.
 - ⬜ 5.7 Ángulo real de los Sharp (están a 45° nominal).
 - ⬜ Arreglar el cable del servo (conector triple + 3 jumpers, falla con algunas flexiones). Mientras tanto, ver [plan B](#plan-b-sensores-fijos).
 - ⬜ KY-032 trasero: montado, sin conectar; es opcional.
@@ -208,7 +208,7 @@ Del enunciado ([`Documentos/Enunciados/`](Documentos/Enunciados/)) y de lo medid
 
 - Todo se trabaja sobre **`main`**. Las ramas `final-limpieza` (PR #3, 26 nov) y `calibracion-y-buscar-conos` (30 nov) ya están unidas y se pueden borrar desde GitHub.
 - **La Pi solo hace `git pull`** (el repo es público, no pide clave). Para subir algo hecho en la Pi, copiarlo a la laptop con `scp` y subirlo desde ahí: GitHub no acepta la contraseña de la cuenta para `push`, pide un token.
-- **Qué guarda cada calibración:** `calibrar.py` solo imprime valores (se copian a mano a `config.py` o al firmware) y guarda CSV en `registros/` (no se sube). `ver_camara.py`/`paso2_calibrar_color.py` escriben `config_conos.json` y `calibrar_sensores.py` escribe `calibracion.json`, ambos en `Proyecto_Final/` de la carpeta desde donde se corren.
+- **Qué guarda cada calibración:** `calibrar.py` solo imprime valores (se copian a mano a `config.py` o al firmware) y guarda CSV en `registros/` (no se sube). `ver_camara.py`/`paso2_calibrar_color.py` escriben `config_conos.json` y `calibrar_sensores.py` escribe `calibracion.json` y `robot_total.py calibrar` escribe `calibracion_odometria.json`, todos en `Proyecto_Final/` de la carpeta desde donde se corren y todos en git (desde el 1 dic): después de recalibrar en la Pi, hacer commit y push desde la Pi.
 - **Antes de empezar:** Pull en la laptop y `git pull` en la Pi.
 - **Al terminar un cambio:** commit con un mensaje que diga qué y por qué (por ejemplo "locomocion 1.2: sube I_TERM_MAX a 50 tras la prueba en piso"), push, y anotar el resultado en la bitácora de este archivo.
 - Si cambian un firmware, suban la versión (`VERSION[]`) para poder confirmar en la Pi cuál está cargado.
@@ -229,6 +229,8 @@ Después de cada prueba o cambio:
 Lo más reciente arriba.
 
 ### 1 dic 2026
+
+- **21:10 — Calibraciones en git.** `calibracion.json` (Sharp y TF-Luna, 29 nov) nunca se había subido: en la rama `1Diciembre` se estaba corriendo sin él (valores del firmware), salvo en la carpeta de la Pi donde se generó. Se suben ese y `calibracion_odometria.json` (afuera, 1 dic 17:18); `.gitignore` ya no los excluye (solo los `.bak`). **En la Pi, antes del primer `git pull`:** si existen copias locales sin seguimiento, git se niega a sobrescribirlas; moverlas (`mv calibracion.json calibracion.json.bak`, igual con la de odometría), hacer `git pull` y comparar. De aquí en adelante, quien recalibre en la Pi hace commit y push desde la Pi.
 
 - **21:30 — Adentro sin desplazamiento lateral (análisis de las corridas `20261201_200757` y `20261201_200940`).** Causa principal de los atascos en EVITAR y de que P5 empujara un cono: **el robot no se desplaza de lado en el piso** (ya visto el 30 nov, 19:15). En las tres entradas a EVITAR de la corrida 200940 la odometría quedó congelada 4 s en la fase "de lado" (la foto muestra "frente libre 9.99 m, de lado 0.02 m"); luego `_vigilar` → ESCAPAR, cuyo lateral tampoco movía, y un giro de 90°. En ALINEAR de P5 se pidió casi todo de lado 7.7 s, la pose se movió ~2 cm, y al vencer el tope cruzó con −0.16 m de lateral y "0 cuadros" (margen real: 0.15 m por lado). Probable causa en el firmware, **sin verificar**: `I_TERM_MAX = 30` deja el PWM de una rueda trabada en ff + P + 30 ≈ 200–215 (lo medido el 30 nov), nunca 255. Además: (a) EVITAR salía con un solo punto de la falda < 0.30 m; en los 3 casos no había nada a esa distancia en la foto (falsos positivos; no se sabe de qué sensor: la falda no se registra); (b) la fase de lado exigía 5 cm de lateral para salir aunque el frente ya estuviera libre; (c) ALINEAR cruzaba por tiempo sin haber visto la puerta.
   Cambios (todo en `adentro.py`; `--holonomico` vuelve a lo anterior):

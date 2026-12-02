@@ -17,6 +17,9 @@ Proyecto_Final/herramientas_conos/fotos/
 Proyecto_Final/recorridos/
 Proyecto_Final/ultimas_*.zip
 
-# Calibracion de odometria por piso (la genera robot_total.py calibrar en la Pi)
-Proyecto_Final/calibracion_odometria.json
+# Calibraciones: calibracion.json (Sharp y TF-Luna, calibrar_sensores.py) y calibracion_odometria.json
+# (por piso, robot_total.py calibrar) SI van a git desde el 1 dic para que sigan entre ramas y pulls.
+# Despues de recalibrar en la Pi hay que hacer commit desde la Pi (si no, el siguiente pull choca).
+# Las copias de respaldo no van.
+Proyecto_Final/calibracion.json.bak
 Proyecto_Final/calibracion_odometria.json.bak
