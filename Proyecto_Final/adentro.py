@@ -677,6 +677,7 @@ def opciones(p):
     g.add_argument("--w-alinear-min", type=float, default=0.9, help="ALINEAR: giro minimo al corregir el rumbo, rad/s")
     g.add_argument("--alinear-vueltas", type=int, default=1, help="ALINEAR: correcciones extra despues de mirar quieto")
     g.add_argument("--cruce-viejo", action="store_true", help="ATRAVESAR de explorar_aula (termina por el centro estimado)")
+    g.add_argument("--fotos-hz", type=float, default=2.0, help="cuadros anotados por segundo al registro (0 = ninguno)")
     g.add_argument("--cono-solo", action="store_true",
                    help="un cono solo: ir al cono y barrer buscando la pareja (antes); por defecto deduce la puerta con el croquis")
     g.add_argument("--radio-cono-puerta", type=float, default=1.5,

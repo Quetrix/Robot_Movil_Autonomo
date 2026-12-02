@@ -686,6 +686,7 @@ def opciones(p):
     g.add_argument("--sin-barrido-giro", default="2", help="tras que giros (1, 2) NO barre al verificar: mira al frente, se acomoda "
                    "con la puerta si la ve y sigue (2 = el de antes de P3; vacio = barre en los dos)")
     g.add_argument("--vistas-ajuste", default="30,-30,55,-55", help="vistas del barrido de ajuste tras la mirada al frente, grados")
+    g.add_argument("--fotos-hz", type=float, default=2.0, help="cuadros anotados por segundo al registro (0 = ninguno)")
     g.add_argument("--sin-barrido", action="store_true", help="tras un giro, si no ve nada sigue sin barrer")
     g.add_argument("--atasco-s", type=float, default=3.0, help="sin avanzar este tiempo: empujon, s")
     g.add_argument("--tras-puerta", default="", help="por tramo: termina esto despues del centro de su puerta, m "

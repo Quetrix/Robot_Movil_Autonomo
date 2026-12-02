@@ -171,6 +171,7 @@ def abrir_visor(vision, a):
 def bucle(obj, odom, reg, srv, corriendo, max_s, terminado, fila):
     """Lazo a 20 Hz hasta terminado(obj), Ctrl+C o max_s."""
     t_ini = t_imp = time.monotonic()
+    t_foto = [0.0]
     while corriendo[0]:
         t0 = time.monotonic()
         obj.paso()
@@ -178,6 +179,10 @@ def bucle(obj, odom, reg, srv, corriendo, max_s, terminado, fila):
         if srv:
             srv.extra = obj.linea()
         reg.nav(dict(fila(obj, pm), x="%.3f" % pm[0], y="%.3f" % pm[1], th="%.3f" % pm[2]))
+        hz = getattr(getattr(obj, "a", None), "fotos_hz", 2.0)
+        if hz and t0 - t_foto[0] >= 1.0 / hz:
+            t_foto[0] = t0
+            foto_corrida(obj, reg, pm)
         if t0 - t_imp >= 1.0:
             t_imp = t0
             print("%-75s pose %.2f %.2f %4.0f" % (obj.linea(), pm[0], pm[1], math.degrees(pm[2])), flush=True)
@@ -185,6 +190,29 @@ def bucle(obj, odom, reg, srv, corriendo, max_s, terminado, fila):
         if terminado(obj) or (max_s and t0 - t_ini > max_s):
             break
         time.sleep(max(0.0, config.PERIODO_CMD_S - (time.monotonic() - t0)))
+
+
+def foto_corrida(obj, reg, pm):
+    """Cuadro chico (320x240) con lo detectado, el estado y la nota: registros/<corrida>/fotos/*_v.jpg.
+    exportar_corrida.py los junta en un video y una hoja de contactos para revisar la corrida."""
+    vision = getattr(obj, "vision", None)
+    cuadro = getattr(vision, "ultimo_cuadro", None)
+    if cuadro is None or not getattr(reg, "activo", False):
+        return
+    try:
+        import cv2
+        import vision as V
+        img = cuadro.copy()
+        V.dibujar(img, [c for c in vision.resultado.get("conos", []) if "x" in c])
+        img = cv2.resize(img, (320, 240))
+        texto = [obj.estado, (getattr(obj, "nota", "") or "")[:48],
+                 "x %.2f y %.2f th %+.0f" % (pm[0], pm[1], math.degrees(pm[2]))]
+        for i, t in enumerate(texto):
+            cv2.putText(img, t, (4, 14 + 14 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 0), 3)
+            cv2.putText(img, t, (4, 14 + 14 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 255), 1)
+        reg.foto(img, "v")
+    except Exception:
+        pass
 
 
 def senales():
