@@ -27,7 +27,7 @@ para corregir la recta. Tras el giro a la izquierda (antes de P3) hace un barrid
     python3 robot_total.py afuera --sin-camara      # solo odometria
     python3 robot_total.py afuera --sim             # simulado (croquis del enunciado, no a escala)
 
-ADENTRO (adentro.py, sobre explorar_aula.py): al terminar Afuera gira 60 a la izquierda y busca P4,
+ADENTRO (adentro.py, sobre explorar_aula.py): al terminar Afuera gira 72 a la izquierda y busca P4,
 luego P5, luego el ArUco; para cuando el TF-Luna mide < 0.30 m. Esquiva obstaculos como explorar_aula.py.
 El croquis (mapa.py) anclado en P3 dice hacia donde mirar primero; el ArUco ayuda a ubicar P5.
 
@@ -365,13 +365,13 @@ def main(lista=None):
     c.add_argument("--sim", action="store_true", help="simulado, con respuestas automaticas")
     c.add_argument("--error-sim", type=float, default=0.05, help="error de escala de la odometria en el simulador")
     c.add_argument("--sin-registro", action="store_true")
-    sub.add_parser("adentro", add_help=False, help="aula F3-03: giro 60 izq, P4, P5 y ArUco (opciones: adentro -h)")
+    sub.add_parser("adentro", add_help=False, help="aula F3-03: giro 72 izq, P4, P5 y ArUco (opciones: adentro -h)")
     t = sub.add_parser("total", help="la prueba completa: afuera y, al terminar, adentro")
     for f in (sub.add_parser("afuera", help="recorrido de afuera por odometria con correccion por puertas y conos"), t):
         opciones_afuera(f)
     g = t.add_argument_group("adentro (el resto, con sus valores de robot_total.py adentro)")
     g.add_argument("--perfil-adentro", default="adentro", help="perfil de color del aula")
-    g.add_argument("--giro-inicial", type=float, default=60.0, help="giro al entrar, grados (+ izquierda)")
+    g.add_argument("--giro-inicial", type=float, default=72.0, help="giro al entrar, grados (+ izquierda): 72")
     g.add_argument("--paro-aruco", type=float, default=0.30, help="TF-Luna frente al ArUco: FIN, m")
     g.add_argument("--sin-mapa", action="store_true", help="adentro sin croquis")
     g.add_argument("--sin-barrido-tf", action="store_true", help="adentro con el TF-Luna fijo (servo fallando)")

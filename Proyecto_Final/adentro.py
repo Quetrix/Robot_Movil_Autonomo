@@ -6,7 +6,7 @@ Objetivo: cruzar P4, luego P5, y llegar al ArUco del Fin; para cuando el TF-Luna
 Es explorar_aula.py (diagrama "Busqueda y navegacion hacia un objetivo": BUSCAR, BARRIDO, ACERCARSE,
 ATRAVESAR, AVANZAR, AVANZAR_B, EVITAR, ESCAPAR) SIN CAMBIAR SU LOGICA, con estos agregados:
 
-  GIRO_INICIAL  al empezar (justo despues de P3) gira --giro-inicial grados a la IZQUIERDA (60) por
+  GIRO_INICIAL  al empezar (justo despues de P3) gira --giro-inicial grados a la IZQUIERDA (72; el croquis da 47-53, en el aula se vio 70-75) por
                 odometria, con el L y el sobrepaso calibrados, y recien ahi empieza a buscar.
   PRIMERA BUSQUEDA  hasta ver el primer cono o puerta: busca (BUSCAR y BARRIDO) alrededor de ese rumbo de
                 60 y, si no ve nada, AVANZA --d-explorar (1 m) POR ESE MISMO RUMBO y vuelve a buscar; no
@@ -246,7 +246,7 @@ class Adentro(EA.Explorador):
         return super()._a_avanzar_b(motivo, pose)
 
     def _sin_barrer(self):
-        """Primera busqueda: tras el giro de 60 solo avanza y mira al frente (sin barrer a los lados)."""
+        """Primera busqueda: tras el giro inicial solo avanza y mira al frente (sin barrer a los lados)."""
         return self.inicial and self._rumbo_ini is not None and 0 < self._ini_n <= self.a.avances_ini
 
     def _avanzar_b(self, ahora, pose, puertas, hubo):
@@ -589,7 +589,7 @@ def opciones(p):
     EA.opciones(p)
     p.set_defaults(perfil="adentro", cono_rapido=True, alinear=True, d_aprox=0.7)
     g = p.add_argument_group("adentro")
-    g.add_argument("--giro-inicial", type=float, default=60.0, help="giro al empezar, grados (+ = izquierda): 60")
+    g.add_argument("--giro-inicial", type=float, default=72.0, help="giro al empezar, grados (+ = izquierda): 72 (observado en el aula 70-75; croquis 47-53)")
     g.add_argument("--giro-p4", type=float, default=-60.0, help="giro al terminar de cruzar P4, grados (- = derecha): -60")
     g.add_argument("--giro-p5", type=float, default=0.0, help="giro al terminar de cruzar P5 antes de buscar el ArUco, grados (+ = izq)")
     g.add_argument("--sin-alinear", dest="alinear", action="store_false",

@@ -1,6 +1,6 @@
 # Estado del robot — documento de traspaso
 
-**Última actualización:** 1 dic 2026, 19:15 (entradas de la noche abajo) (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
+**Última actualización:** 1 dic 2026, 19:20 (entradas de la noche abajo) (rama `1Diciembre`). **Prueba:** miércoles 2 dic, 8:30, F3-03. **Informe y video:** antes del viernes 4 dic, 7:30.
 
 Este archivo es el punto de partida para cualquiera del equipo que trabaje con el robot. Dice qué funciona, qué falta, cómo conectarse y qué cuidar. **Cada prueba o cambio se anota aquí** (ver [cómo mantenerlo](#cómo-mantener-este-documento)). El paso a paso de cada prueba está en [`Proyecto_Final/GUIA_PRUEBAS.md`](Proyecto_Final/GUIA_PRUEBAS.md); la arquitectura, el protocolo y el pinout, en [`Proyecto_Final/README.md`](Proyecto_Final/README.md).
 
@@ -229,6 +229,8 @@ Después de cada prueba o cambio:
 Lo más reciente arriba.
 
 ### 1 dic 2026
+
+- **19:20 — Adentro: giro al entrar 72 grados a la izquierda** (`--giro-inicial 72`, antes 60). En la prueba del equipo se vio que hacen falta 70-75 para quedar de frente a los conos de P4. El croquis (`mapa.py`, ESTIMADO) da +47 para apuntar al centro de P4 desde 0.4 m pasando P3 y +53 para quedar paralelo a su normal (-37): el croquis subestima el giro, se le cree a lo observado. Sim: tras el giro ve P4 al frente (-23 grados a 3.7 m). 183 pruebas.
 
 - **19:15 — Adentro: no soltar la puerta cercana (prueba del equipo, P4).** En la prueba el robot llegaba a P4, la reconocia entera, empezaba a alinearse, barria, veia P5 y se iba hacia ella. Causas en el codigo: (a) cerca de la puerta el IR frontal (KY-032) ve los conos de la puerta como obstaculo -> EVITAR, y el esquive terminaba en BUSCAR, que olvida la puerta; (b) en ALINEAR las correcciones son chicas, las ruedas no arrancan y el vigilante de atasco (3 s) lo mandaba a ESCAPAR -> BUSCAR; (c) en el barrido gana la primera puerta confirmada, aunque sea la lejana. Cambios: la puerta objetivo confirmada queda en memoria hasta cruzarla; tras esquivar/escapar/perderla vuelve a ELLA (hasta `--retomar-max` 3 veces) si esta a menos de `--d-memoria` 3 m; mientras hay una puerta objetivo cerca, una puerta mas lejana no se toma; a menos de `--d-puerta-cerca` 1.2 m de la puerta el IR frontal no cuenta (el TF-Luna sigue, ignorando los conos de la puerta); ALINEAR no dispara atasco, se mueve a ≥0.15 m/s (`--v-alinear-min`) y si no se pudo mover cruza igual; un esquive a mitad del cruce termina el cruce. 3 corridas sim adentro: 0 choques, llega al ArUco. 183 pruebas. Sin probar en el robot.
 

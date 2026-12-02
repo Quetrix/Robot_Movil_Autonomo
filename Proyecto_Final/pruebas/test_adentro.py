@@ -76,7 +76,7 @@ class TestAdentro(unittest.TestCase):
     def tearDown(self):
         O.RUTA_CALIBRACION = self._ruta
 
-    def test_giro_inicial_60_izquierda_y_luego_busca(self):
+    def test_giro_inicial_72_izquierda_y_luego_busca(self):
         f, ad = nuevo()
         th0 = f.pose[2]
         for _ in range(200):
@@ -86,8 +86,8 @@ class TestAdentro(unittest.TestCase):
             f.mover()
         self.assertEqual(ad.estado, "AVANZAR_B")           # al terminar el giro avanza un poco antes de mirar
         girado = math.degrees(envolver(f.pose[2] - th0))
-        self.assertGreater(girado, 45)              # para antes lo que sigue rodando (sobrepaso calibrado, 8 sin calibrar)
-        self.assertLess(girado, 61)
+        self.assertGreater(girado, 57)              # para antes lo que sigue rodando (sobrepaso calibrado, 8 sin calibrar)
+        self.assertLess(girado, 73)
 
     def test_primera_busqueda_sigue_el_rumbo_del_giro_sin_croquis(self):
         f, ad = nuevo(pose=(0.0, 0.0, -math.pi / 2), avance_inicial=0)
@@ -98,7 +98,7 @@ class TestAdentro(unittest.TestCase):
                 break
             f.mover()
         rumbo = ad._rumbo_ini
-        self.assertAlmostEqual(rumbo, envolver(-math.pi / 2 + math.radians(60)), places=6)
+        self.assertAlmostEqual(rumbo, envolver(-math.pi / 2 + math.radians(72)), places=6)
         self.assertAlmostEqual(ad.yaw0, f.pose[2], places=6)          # BUSCAR mira al frente: no se va hacia el croquis
         ad.pose_prueba = f.pose_odom()
         ad._a_avanzar_b("nada en el barrido", f.pose_odom())
@@ -256,6 +256,8 @@ class TestAdentro(unittest.TestCase):
 
     def _barrido_con_cono(self, **kw):
         f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, mirar_s=5.0, **kw)
+        ad._psi_giro = 0.0                                    # sin giro inicial: directo al barrido
+        ad.paso()
         ad.cambiar("BARRIDO", "prueba")
         ad._barrer_desde("BARRIDO", "prueba", 0.0, [30, -30])
         for i in range(60):                                   # cono a 1.5 m, 30 grados a la izquierda del rumbo de la vista
