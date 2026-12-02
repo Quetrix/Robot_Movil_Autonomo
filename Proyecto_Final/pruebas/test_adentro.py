@@ -338,6 +338,25 @@ class TestAdentro(unittest.TestCase):
         self.assertGreater(x_min, 1.2 - 0.85)                             # sin pasarse del tope
         self.assertTrue(all(math.dist(f.pose[:2], c) > 0.3 for c in conos))
 
+    def test_pareja_tapada_deduce_la_puerta_del_lado_probable(self):
+        """2 dic 134125: el cono derecho de P5 estaba detras de una caja. Sin verlo, la puerta se deduce a la
+        derecha del cono izquierdo (no del lado que dice el croquis)."""
+        f, ad = nuevo(pose=(0.0, 0.0, 0.0), sin_mapa=True, mirar_s=0.2, asentar_s=0.05, pareja_max_s=8)
+        ad.paso()
+        ad.k, ad._linea, ad.inicial = 1, ((0.0, 0.0), 0.0), False
+        conos = [(2.2, 0.0175)]                                 # solo el izquierdo; el derecho (2.2, -0.6175) tapado
+        self._camara(f, conos)
+        ad._a_cono(conos[0], f.pose_odom(), "(prueba)")
+        for _ in range(3000):
+            self._camara(f, conos)
+            ad.paso()
+            f.mover()
+            time.sleep(0.002)
+            if ad.puerta is not None:
+                break
+        self.assertIsNotNone(ad.puerta)
+        self.assertLess(math.dist(ad.puerta["c"], (2.2, -0.30)), 0.1)
+
     def test_tras_p4_vuelve_a_la_recta_despues_de_un_desvio(self):
         f, ad = nuevo(pose=(0.0, 0.4, 0.0), sin_mapa=True, d_explorar=3.0)
         ad.paso()

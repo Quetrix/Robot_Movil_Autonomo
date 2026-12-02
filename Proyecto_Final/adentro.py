@@ -234,7 +234,8 @@ class Adentro(EA.Explorador):
         else:
             q = self.marcador["c"]
             self.marcador = {"c": (q[0] + 0.3 * (c[0] - q[0]), q[1] + 0.3 * (c[1] - q[1])), "t": ahora}
-        if self.k == 1 and self.esperado and not self.a.sin_mapa:
+        # (2 dic 134125: lo movio 3 m y mando el robot a buscar P5 a la izquierda; con la recta de P4 se le cree a ella)
+        if self.k == 1 and self.esperado and not self.a.sin_mapa and self._linea is None:
             p5, fin = mapa.PUERTAS[4], (mapa.FIN[0], 0.0)
             d = _rot((p5.x - fin[0], p5.y - fin[1]), self.dth)
             nuevo = (self.marcador["c"][0] + d[0], self.marcador["c"][1] + d[1])
@@ -369,6 +370,20 @@ class Adentro(EA.Explorador):
         pa = self._pa
         self._parejas_probadas.append(pa["c"])
         self._pa = None
+        mejor = pa.get("mejor")
+        if mejor is not None and self._linea is not None:
+            # 2 dic 134125: la pareja estaba TAPADA por una caja; el croquis dedujo la puerta del lado equivocado y el
+            # robot intento cruzar por fuera del cono. Se deduce con la hipotesis mas probable y la normal de la recta de P4.
+            _, _, izq, centro = mejor
+            u = self._linea[1]
+            h = config.CONO_SEPARACION_M / 2
+            nl = (-math.sin(u), math.cos(u))
+            sg = -1 if izq else 1
+            otro = (pa["c"][0] + 2 * sg * h * nl[0], pa["c"][1] + 2 * sg * h * nl[1])
+            q = {"c": centro, "u": u, "conos": [pa["c"], otro], "t": time.monotonic(), "deducida": True}
+            self.reg.evento("ADENTRO pareja no vista (%s, tapada?): puerta deducida con el cono %s (centro a su %s)" % (
+                motivo, "izquierdo" if izq else "derecho", "derecha" if izq else "izquierda"))
+            return self._a_puerta(q, pose, "(deducida: cono %s, pareja no vista)" % ("izquierdo" if izq else "derecho"))
         self.reg.evento("ADENTRO pareja no encontrada (%s): sigo con el cono como antes" % motivo)
         return self._a_cono(pa["c"], pose, "(sin pareja)")
 
@@ -441,7 +456,10 @@ class Adentro(EA.Explorador):
         if t < self.a.asentar_s + max(1.0, self.a.mirar_s):
             return
         pa["intentos"] += 1
-        hip = [h for h in self._hipotesis_pareja(pose, pa["c"]) if h[2] not in pa["probadas"]]
+        todas = self._hipotesis_pareja(pose, pa["c"])
+        if pa.get("mejor") is None:
+            pa["mejor"] = todas[0]                         # la mas probable vista desde lejos (para deducir la puerta)
+        hip = [h for h in todas if h[2] not in pa["probadas"]]
         if hip and pa["intentos"] <= 4:
             _, _, izq, centro = hip[0]
             pa["probadas"].append(izq)
@@ -827,6 +845,13 @@ class Adentro(EA.Explorador):
             lado = -1 if der >= 0.40 else (1 if izq >= 0.40 else 0)
             if lado and self.a.lado_desvio == "izq" and izq >= 0.40:
                 lado = 1
+            # el obstaculo claramente de un lado del frente: correrse al otro (menos camino; 2 dic 134125 en P5
+            # se corria a la derecha hacia la caja y el cono derecho)
+            yc = self._centro_obstaculo(pose)
+            if yc is not None and abs(yc) > 0.06:
+                otro = 1 if yc < 0 else -1
+                if (izq if otro > 0 else der) >= 0.40:
+                    lado = otro
             if lado:
                 ev.update(fase="lado", lado=lado, t0=ahora, p0=pose[:2], th0=pose[2], libre_en=None)
                 self.reg.evento("ADENTRO desvio LATERAL a la %s (PWM %d; libre der %.2f, izq %.2f)" % (
@@ -895,6 +920,17 @@ class Adentro(EA.Explorador):
         w = [vx - vy - wz, vx + vy + wz, vx + vy - wz, vx - vy + wz]
         m = max(abs(v) for v in w)
         return [0, 0, 0, 0] if m < 1e-9 else [int(round(self.a.pwm_lateral * v / m)) for v in w]
+
+    def _centro_obstaculo(self, pose):
+        """Lateral medio (marco robot, + izquierda) de lo que hay delante (falda + memoria), o None."""
+        pts = []
+        if self.falda is not None:
+            pts += [(x, y) for x, y, _ in self.falda.puntos()]
+        pts += [a_local(pose, (gx, gy)) for _, gx, gy in getattr(self, "_mem_obst", [])]
+        ign = self._ignorar(pose)
+        ys = [y for x, y in pts if 0.0 < x < 0.9 and abs(y) < 0.45
+              and not any(math.hypot(x - ix, y - iy) < r for ix, iy, r in ign)]
+        return sum(ys) / len(ys) if ys else None
 
     def _desvio_lateral(self, ahora, pose, ev):
         """De lado hasta que el frente queda libre (+ margen); el rumbo se mantiene. Si no se mueve, desvio normal."""
