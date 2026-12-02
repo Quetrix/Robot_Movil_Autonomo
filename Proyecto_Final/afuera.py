@@ -234,6 +234,10 @@ class Afuera:
 
     def _cuadra(self, pose, p):
         """Una puerta o cono sirve si esta adelante del robot sobre la recta y cerca de ella."""
+        if self._puerta_ok and self._tramo() is not None:
+            # ya cruzo la puerta del tramo: lo que ve adelante es de la puerta siguiente (2 dic 112126: los conos
+            # de P3, al costado del final del tramo 2, corrieron la recta 0.20 m hacia la pared de P3)
+            return False, "ya cruce la puerta del tramo"
         c, s = self._dir()
         adelante = c * (p[0] - pose[0]) + s * (p[1] - pose[1])
         if adelante < 0.25:
@@ -438,6 +442,8 @@ class Afuera:
         if r["t"] <= self._t_marcha or ahora - r["t"] > 0.5:
             return
         self._t_marcha = r["t"]
+        if self._puerta_ok:                                 # ya cruzo: los conos de adelante son de la puerta siguiente
+            return
         if ahora - self._t_ajuste < 0.4 or self.ajustado > self.a.ajuste_max:
             return
         cono = [k for k in r["conos"] if "xr" in k and 0.15 < k["xr"] < self.a.vista_marcha]
@@ -488,20 +494,21 @@ class Afuera:
         if self.puerta_mem is None or self._puerta_ok:
             return False
         falta = self.avance(self.puerta_mem) - a
+        if falta <= 0.0 and self.reintentos >= self.a.reintentos:
+            self._al_cruzar("tras %d reintentos" % self.reintentos)
+            return False
         des_odo = self.lateral_robot(pose) - self.lateral(self.puerta_mem)
         par = self._par if self._par and ahora - self._par[0] < 0.6 else None
         des, fuente = (-par[1], "camara") if par else (des_odo, "odometria")
         if falta <= 0.0 and abs(des) <= self.a.holgura_puerta:
-            self._puerta_ok = True
             self.reg.evento("AFUERA puerta del tramo cruzada, %+.2f m del centro (%s)" % (des, fuente))
+            self._al_cruzar("")
             return False
         cerca = par is not None and par[2] < self.a.puerta_cerca + 0.5
         paso = falta < -0.1 and abs(des_odo) > self.a.holgura_puerta + 0.1
         if not ((cerca and abs(des) > self.a.holgura_puerta) or paso):
             return False
         if self.reintentos >= self.a.reintentos:
-            if falta <= 0.0:
-                self._puerta_ok = True
             return False
         self.reintentos += 1
         self._p0 = pose[:2]
@@ -511,6 +518,18 @@ class Afuera:
             self._tramo()["puerta"], des, fuente, falta, self._retro_m, self.reintentos))
         self.cambiar("REUBICAR", "fuera de la puerta %+.2f m: retrocedo %.2f m" % (des, self._retro_m))
         return True
+
+    def _al_cruzar(self, motivo):
+        """Puerta del tramo cruzada: ya no se corrige con conos (son de la puerta siguiente) y, si se pidio
+        con --lado-tras-puerta, la recta se corre de lado para llegar al giro con espacio frente a la puerta
+        siguiente (P3 queda a ~0.5 m de la recta de P2: tras el giro no habia lugar para centrarse)."""
+        self._puerta_ok = True
+        t = self._tramo()
+        lado = self.a.lado_tras_puerta[t["n"] - 1] if t and t["n"] - 1 < len(self.a.lado_tras_puerta) else None
+        if lado:
+            self._desplazar(lado, "tras la puerta")
+            self.reg.evento("AFUERA tras %s: recta %+.2f m de lado (%s)%s" % (
+                t["puerta"], lado, "izquierda" if lado > 0 else "derecha", (" " + motivo) if motivo else ""))
 
     def _reubicar(self, ahora, pose):
         """Marcha atras en linea recta, la recta ya pasa por la puerta; luego mira otra vez y reintenta."""
@@ -699,6 +718,8 @@ def opciones(p):
     g.add_argument("--atasco-s", type=float, default=3.0, help="sin avanzar este tiempo: empujon, s")
     g.add_argument("--tras-puerta", default="", help="por tramo: termina esto despues del centro de su puerta, m "
                    "(vacio = largo fijo; ej. 0.45,,0.6)")
+    g.add_argument("--lado-tras-puerta", default="", help="por tramo: al cruzar su puerta corre la recta esto de lado, m "
+                   "(+ izquierda; ej. ,-0.4, = tras P2 se aleja 0.4 m de P3 para girar con espacio)")
     g.add_argument("--ancla-max", type=float, default=0.6, help="el ancla no cambia el largo fijo mas que esto, m")
     g.add_argument("--sin-obstaculos", action="store_true", help="sin TF-Luna, sin ajuste en marcha ni reubicar (como afuera-v1)")
     g.add_argument("--paro-m", type=float, default=0.30, help="TF-Luna al frente: para si algo esta mas cerca, m [MEDIR el sensor al parachoques]")
@@ -724,6 +745,8 @@ def preparar_args(a):
     a.sin_barrido_giro = [int(x) for x in str(a.sin_barrido_giro).split(",") if x.strip()]
     a.vistas_ajuste = [float(x) for x in str(a.vistas_ajuste).split(",") if x.strip()]
     a.tras_puerta = [float(x) if x.strip() else None for x in str(a.tras_puerta).split(",")] if a.tras_puerta else []
+    a.lado_tras_puerta = [float(x) if x.strip() else None for x in str(getattr(a, "lado_tras_puerta", "")).split(",")] \
+        if getattr(a, "lado_tras_puerta", "") else []
     if len(a.giros) != len(a.tramos) - 1:
         raise SystemExit("--giros debe tener un valor menos que --tramos")
     return a

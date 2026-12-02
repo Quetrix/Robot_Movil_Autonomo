@@ -373,6 +373,20 @@ class TestAfuera(unittest.TestCase):
         self.assertEqual(af.estado, "AVANZAR")
         self.assertTrue(af._puerta_ok)
 
+    def test_tras_cruzar_no_corrige_con_los_conos_de_la_puerta_siguiente(self):
+        m, af = self._afuera_en_tramo((2.1, 0.0, 0.0), (2.0, 0.0))
+        af.paso()
+        self.assertTrue(af._puerta_ok)
+        ok, motivo = af._cuadra(m.pose_odom(), (3.0, 0.5))    # cono de la puerta siguiente, adelante y a un lado
+        self.assertFalse(ok)
+        self.assertIn("ya cruce", motivo)
+
+    def test_lado_tras_puerta_corre_la_recta_al_cruzar(self):
+        m, af = self._afuera_en_tramo((2.1, 0.0, 0.0), (2.0, 0.0), lado_tras_puerta="-0.4")
+        af.paso()
+        self.assertTrue(af._puerta_ok)
+        self.assertAlmostEqual(af.lateral_robot(m.pose_odom()), 0.4, delta=0.03)   # la recta quedo 0.4 m a su derecha
+
     def test_reintentos_limitados(self):
         m, af = self._afuera_en_tramo((2.3, 0.4, 0.0), (2.0, 0.0), reintentos=0)
         af.paso()
