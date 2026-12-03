@@ -2,7 +2,7 @@
 // MT9005 - ROBOT MECANUM - MODULO DE LOCOMOCION (ESP32, entrega final)
 // Esclavo de la Raspberry Pi 5 por USB. Sin WiFi ni Bluetooth.
 //
-// Version derivada de la version de la Tarea 8 (locomocion_esp32_ir_frontal, en la etiqueta git prueba-2dic).
+// Version derivada de la version de la Tarea 8 (locomocion_esp32_ir_frontal, en la rama git prueba-2dic).
 // Se conservan sin cambios: pinout (verificado 9 nov 2026), signos,
 // CPR, geometria, ganancias PI, rampas y deteccion de stall.
 // 1.1 (26 nov): feedforward remedido con 2x18650 + impulso de arranque.

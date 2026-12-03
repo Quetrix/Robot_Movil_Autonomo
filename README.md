@@ -58,4 +58,4 @@ Chasis de aluminio con 4 ruedas Mecanum de 58 mm y 4 motores CD de 6 V (1:10, en
 
 Esteban Vargas Monge, Fabián Josué Quesada Granados y Federico López Meneses. Profesor: Juan Carlos Brenes Torres.
 
-La etiqueta `prueba-2dic` conserva el repositorio tal como estaba el día de la prueba, incluidas las versiones de los Avances 1 y 2 y la Tarea 8.
+La rama `prueba-2dic` conserva el repositorio tal como estaba el día de la prueba, incluidas las versiones de los Avances 1 y 2 y la Tarea 8.

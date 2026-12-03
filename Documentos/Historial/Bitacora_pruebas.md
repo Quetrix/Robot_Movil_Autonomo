@@ -1,4 +1,4 @@
-> **Documento histórico.** Era `ESTADO.md`, la fuente de verdad del equipo hasta la prueba del 2 dic 2026. Después de la entrega se ordenó el repositorio: los firmwares pasaron de `Avance_1_Locomocion/` y `Avance_2_Percepcion/` a `Firmware/`, y se retiraron `Tarea_Integracion/`, los `_respaldo/`, `recorrido_manual.py` y `herramientas_conos/` (siguen en la etiqueta `prueba-2dic`). Las rutas y comandos de abajo se dejan como estaban.
+> **Documento histórico.** Era `ESTADO.md`, la fuente de verdad del equipo hasta la prueba del 2 dic 2026. Después de la entrega se ordenó el repositorio: los firmwares pasaron de `Avance_1_Locomocion/` y `Avance_2_Percepcion/` a `Firmware/`, y se retiraron `Tarea_Integracion/`, los `_respaldo/`, `recorrido_manual.py` y `herramientas_conos/` (siguen en la rama `prueba-2dic`). Las rutas y comandos de abajo se dejan como estaban.
 
 # Estado del robot — documento de traspaso
 

@@ -27,4 +27,4 @@ Prueba sin la Pi: monitor serie, `A,1` y luego `V,100,0,0` (adelante), `V,0,0,45
 
 Prueba sin la Pi: monitor serie, `B,60,150` para barrer, `F,0` para dejarlo al centro y `R` para soltarlo. Hay que escribir alguna línea cada menos de 3 s.
 
-Las versiones anteriores (Avances 1 y 2, Tarea 8) quedaron en el historial de git, en la etiqueta `prueba-2dic` y anteriores.
+Las versiones anteriores (Avances 1 y 2, Tarea 8) quedaron en el historial de git, en la rama `prueba-2dic`.

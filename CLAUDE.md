@@ -1,6 +1,6 @@
 # Contexto para agentes (Claude Code u otros)
 
-Robot móvil Mecanum del proyecto final de MT9005 (2S 2026). La prueba final (2 dic 2026) se completó con el código de `main`; el estado del día quedó en la etiqueta `prueba-2dic`.
+Robot móvil Mecanum del proyecto final de MT9005 (2S 2026). La prueba final (2 dic 2026) se completó con el código de `main`; el estado del día quedó en la rama `prueba-2dic`.
 
 ## Leer primero
 - [`README.md`](README.md): resumen, estructura y uso.
