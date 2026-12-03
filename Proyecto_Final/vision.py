@@ -1,7 +1,7 @@
 """Camara (Arducam IMX219 USB), conos naranjas y marcador ArUco.
 
-La deteccion de conos es la de Pruebas/Deteccion_Conos/conos.py (color + forma, union de las dos
-manchas que deja la franja reflectiva), ahora con posicion en el marco robot:
+La deteccion de conos es por color + forma, con union de las dos
+manchas que deja la franja reflectiva, y con posicion en el marco robot:
   - por el plano del piso (base del cono + altura e inclinacion de la camara), si la base se ve;
   - si no, por la altura aparente del cono (CONO_ALTO_M).
 El color se calibra con el visor (ver_camara.py) y queda en config_conos.json, un perfil por zona.

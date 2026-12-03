@@ -1,6 +1,8 @@
+> **Documento histórico** (análisis previo a las pruebas finales, nov 2026). Algunas decisiones cambiaron después; ver [`Bitacora_pruebas.md`](Bitacora_pruebas.md) y el README principal.
+
 # Fase final: estado, decisiones y revisión crítica (23 nov 2026)
 
-Revisión de `main` + rama `geometria-montaje-final` y del código de `Pruebas/Deteccion_Conos` (solo probado en Windows). El resultado se trabajó en la rama `final-limpieza` y se unió a `main` el 26 nov. Uso y plan de pruebas: [`Proyecto_Final/README.md`](../Proyecto_Final/README.md).
+Revisión de `main` + rama `geometria-montaje-final` y del código de `Pruebas/Deteccion_Conos` (solo probado en Windows). El resultado se trabajó en la rama `final-limpieza` y se unió a `main` el 26 nov. Uso y plan de pruebas: [`Proyecto_Final/README.md`](../../Proyecto_Final/README.md).
 
 ## 1. Lo que había
 
@@ -67,7 +69,7 @@ Alternativas descartadas: barrido en pasos (lento), fusión en el ESP32 (repetí
 
 `python3 sim.py` corre el recorrido completo con 4 cajas sorpresa, odometría con 3 % de error de escala y 0.3°/s de deriva, y conos detectados con 4 % de ruido. Resultado: 5 puertas, 0 choques, estacionado a 3 cm, 167 s, sin tramas perdidas ni malas. Antes de cruzar P2, la odometría ya llevaba 0.56 m de error, y la corrección en cada puerta lo devolvió a centímetros. La simulación prueba la lógica, el protocolo y los hilos; no prueba los sensores reales.
 
-![trayectoria simulada](img/sim_trayectoria.png)
+(Figura de la trayectoria simulada retirada del repositorio.)
 
 ## 5. Lo que falta (en orden)
 

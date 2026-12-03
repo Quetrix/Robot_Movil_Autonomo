@@ -246,7 +246,7 @@ class Sesion:
         CAL.guardar(datos)
         self._n_guardadas = len(self.muestras)
         self.p("\nGuardado en %s (la version anterior queda en .bak)." % CAL.RUTA)
-        self.p("robot.py y diagnostico.py lo cargan al arrancar: ya aplica a la falda sin recargar firmware.")
+        self.p("robot_total.py y diagnostico.py lo cargan al arrancar: ya aplica a la falda sin recargar firmware.")
         if self.carpeta:
             copia = os.path.join(self.carpeta, "calibracion.json")
             if os.path.abspath(copia) != os.path.abspath(CAL.RUTA):

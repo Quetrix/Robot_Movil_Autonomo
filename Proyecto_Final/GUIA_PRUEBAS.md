@@ -1,6 +1,6 @@
 # Guía de pruebas y calibración (fase final)
 
-Cada paso dice **dónde** se escribe el comando, **qué debes ver** y **qué archivo me mandas**. Seguir en orden: cada calibración se apoya en la anterior.
+Cada paso dice **dónde** se escribe el comando, **qué debes ver** y **qué archivo guardar** para el análisis. Seguir en orden: cada calibración se apoya en la anterior.
 
 Dónde se ejecuta cada comando:
 
@@ -27,7 +27,7 @@ Reglas:
 
 ### Red de la Pi
 
-Cómo conectarse a la Pi, cómo agregar una red WiFi propia y cómo funciona el hotspot de respaldo `Robot-MT9005`: ver [`ESTADO.md`](../ESTADO.md#red-de-la-pi-y-ssh), sección "Red de la Pi y SSH". Las claves no están en el repo (es público); las pasa el equipo por privado.
+Cómo conectarse a la Pi, cómo agregar una red WiFi propia y cómo funciona el hotspot de respaldo `Robot-MT9005`: ver la [bitácora](../Documentos/Historial/Bitacora_pruebas.md#red-de-la-pi-y-ssh), sección "Red de la Pi y SSH". Las claves no están en el repo (es público); las pasa el equipo por privado.
 
 ## 1. Preparación (una vez)
 
@@ -55,11 +55,11 @@ python3 -m unittest discover pruebas
 ### 1.2 Cargar los firmwares [IDE]
 
 1. Conecta el ESP32 de **locomoción** a la laptop por USB.
-2. Abre `Avance_1_Locomocion/locomocion/locomocion.ino`. Elige la placa "ESP32 Dev Module" (core esp32 3.x) y su puerto, y súbelo.
+2. Abre `Firmware/locomocion/locomocion.ino`. Elige la placa "ESP32 Dev Module" (core esp32 3.x) y su puerto, y súbelo.
 3. Abre el Monitor Serie a **115200** baud.
    - **Debes ver:** cada 20 ms una línea `L,123,4567,0,0,0,0,0,0,0,0,0,0,0,0,0*3A`.
-   - Escribe `?` y Enter. **Debes ver:** `I,LOCO,loco-final-1.1*..` (versión vigente: ver `ESTADO.md`).
-4. Cierra el Monitor Serie. Repite con `Avance_2_Percepcion/percepcion/percepcion.ino`.
+   - Escribe `?` y Enter. **Debes ver:** `I,LOCO,loco-final-1.1*..` (versión final: `loco-final-1.1`; percepción `perc-final-1.3`).
+4. Cierra el Monitor Serie. Repite con `Firmware/percepcion/percepcion.ino`.
    - **Debes ver:** líneas `T,...` (100 por segundo) y `S,...`, y al arrancar `# TF-Luna listo (continuo 100 Hz)`.
    - Si dice `TF-Luna SIN DATOS`: revisa SDA (21), SCL (22), el pin 5 del TF a GND y el pin 6 a GPIO27.
 5. Vuelve a conectar los dos ESP32 a la Pi.
@@ -110,7 +110,7 @@ sudo systemctl disable --now ModemManager 2>/dev/null
 | `SIN PERMISO` | El usuario no está en el grupo `dialout` | `sudo usermod -aG dialout $USER`, salir y volver a entrar por SSH; `groups` debe incluir `dialout` |
 | `no se pudo abrir: ...` | Otro programa tiene el puerto, o hay un error del sistema (el texto lo dice) | `sudo fuser -v /dev/ttyUSB*` debe salir vacío; cerrar lo que aparezca |
 | `no llego ningun byte` | El ESP32 no está corriendo su programa (en reset, en modo de carga o sin firmware) | Prueba directa de abajo |
-| `llegaron N bytes pero ninguna identificacion` | El ESP32 transmite pero no se entiende la respuesta | Mándame esa línea completa (trae los primeros bytes) |
+| `llegaron N bytes pero ninguna identificacion` | El ESP32 transmite pero no se entiende la respuesta | Guardar esa línea completa (trae los primeros bytes) |
 
 **Prueba directa, sin los scripts del proyecto** [P], para cada puerto (`/dev/ttyUSB0` y `/dev/ttyUSB1`):
 
@@ -119,7 +119,7 @@ stty -F /dev/ttyUSB0 115200 raw -echo
 timeout 3 cat /dev/ttyUSB0 | head -c 400; echo
 ```
 
-- **Salen líneas `L,...` o `T,...`:** el ESP32 y la velocidad están bien; el problema está en el script. Mándame la salida de `puertos`.
+- **Salen líneas `L,...` o `T,...`:** el ESP32 y la velocidad están bien; el problema está en el script. Guardar la salida de `puertos`.
 - **No sale nada:** mira el arranque a 115200 y, mientras corre, presiona el botón EN de la placa:
   ```bash
   stty -F /dev/ttyUSB0 115200 raw -echo
@@ -159,7 +159,7 @@ Hay tres niveles. Se usan juntos.
 
 > monitor y teleop no pueden correr al mismo tiempo, porque los dos abren los mismos puertos. teleop también graba todo, así que basta con exportarlo después.
 
-## 4. Pasarme los datos
+## 4. Exportar los datos
 
 [P] `python3 exportar.py --zip`. Al final imprime la ruta del `.zip`, por ejemplo `registros/20261124_101500.zip`.
 
@@ -192,7 +192,7 @@ python3 calibrar.py ff --bajando --paso 10   # bajando sin detener: curva de man
 
 Al final de cada una aparecen las constantes listas para pegar en `locomocion.ino`, y queda `ff.csv` o `ff_bajando.csv`.
 
-**Mándame:** la salida de las dos corridas.
+**Guardar:** la salida de las dos corridas.
 
 ### 5.2 Verificación del PI — `calibrar.py pi`
 
@@ -204,7 +204,7 @@ Al final de cada una aparecen las constantes listas para pegar en `locomocion.in
 
 **Debes ver:** por movimiento, `error medio FL +2.1% FR -1.4% ...`. **Criterio:** todos dentro de ±5 %. Un error grande y siempre del mismo signo en una rueda indica que su feedforward está mal.
 
-**Mándame:** `pi.csv`, que trae referencia, RPM medida y PWM de cada rueda a 50 Hz.
+**Guardar:** `pi.csv`, que trae referencia, RPM medida y PWM de cada rueda a 50 Hz.
 
 ### 5.3 Odometría — `calibrar.py odometria`
 
@@ -225,7 +225,7 @@ Al final de cada una aparecen las constantes listas para pegar en `locomocion.in
 
 **Criterio:** repite la prueba con los valores nuevos; la recta debe quedar a ±3 cm.
 
-**Mándame:** `odometria.csv` de las dos corridas.
+**Guardar:** `odometria.csv` de las dos corridas.
 
 ### 5.4 Anclas del servo (manual)
 
@@ -268,7 +268,7 @@ Recarga el firmware y repite hasta quedar a ±1–2°. `python3 diagnostico.py s
 
 **Probar el resultado:** fija los valores en `percepcion.ino` (`lagCcwMs`, `lagCwMs`), recarga y repite `calibrar.py lag`: la segunda corrida debe dar el borde barriendo a ±1–2° del estático. (`diagnostico.py servo Z` no sirve para esto: cada programa que abre el puerto reinicia el ESP32 y el valor se pierde.)
 
-**Mándame:** `lag.csv` (muestras estáticas, subiendo y bajando).
+**Guardar:** `lag.csv` (muestras estáticas, subiendo y bajando).
 
 > Si el servo sigue alimentado por el PowerBoost y se corta o tironea, esta medición sale inestable. Esa es la señal para pasarlo al UBEC de 6 V.
 
@@ -282,7 +282,7 @@ Recarga el firmware y repite hasta quedar a ±1–2°. `python3 diagnostico.py s
 
 **Debes ver:** `izq NNN mV der NNN mV` en cada distancia; los mV bajan al alejar. Al final aparece un bloque `const PuntoCal SHARP_TABLA...`: pégalo en `percepcion.ino` en lugar de la tabla vacía y recarga.
 
-**Mándame:** `sharp.csv`, con todas las muestras, no solo la mediana.
+**Guardar:** `sharp.csv`, con todas las muestras, no solo la mediana.
 
 ### 5.7 Geometría de los Sharp (manual)
 
@@ -303,20 +303,12 @@ Recarga el firmware y repite hasta quedar a ±1–2°. `python3 diagnostico.py s
 - [P] `python3 calibrar.py camara --distancia 1.5 --lateral 0.5`.
 - Imprime el FOV horizontal y la inclinación medidos. Cópialos en `config_conos.json` (`fov_horizontal_grados`), `config.py` (`CAMARA_FOV_H_DEG`) y `geometria_robot.py` (`CAMARA_INCLINACION_DEG`).
 
-**Color (en el lugar de la prueba, con la luz real):** se hace en la laptop, porque necesita ventanas.
-1. Desconecta la cámara de la Pi y conéctala a la laptop.
-2. [L], en `Proyecto_Final`: `python herramientas_conos\paso1_probar_camara.py --listar` para ver el índice de la cámara.
-3. [L] `python herramientas_conos\paso2_calibrar_color.py --camara 1`, con el índice que encontraste.
-   - Clic sobre el cono, ajusta las barras hasta que en "máscara" el cono quede blanco y el fondo negro.
-   - Prueba lejos, cerca y con sombra. `g` guarda.
-4. Copia el archivo a la Pi [L]:
-   ```powershell
-   scp config_conos.json fede@robo-pi-5.local:~/Robot_Movil_Autonomo/Proyecto_Final/
-   ```
-   **Antes de copiarlo, abre el JSON y vuelve a poner `"camara": 0`**: en la laptop queda el índice de la laptop.
-5. Reconecta la cámara a la Pi y repite `diagnostico.py camara`.
+**Color (en el lugar de la prueba, con la luz real):** con el visor web de la Pi, un perfil por zona.
+1. [P] `python3 ver_camara.py --perfil afuera` y abrir `http://robo-pi-5.local:8080` en la laptop.
+2. Con el robot frente a una puerta a 1–3 m: "1. Empezar de cero" (método naranja, R − máx(G,B)), recuadro sobre un cono, "2. Auto", recuadro sobre cada cono que falte y "3. Guardar".
+3. Repetir dentro del aula con `--perfil adentro`. Los perfiles quedan en `config_conos.json` (va a git).
 
-**Mándame:** 3–4 fotos del pasillo y del laboratorio con conos a distintas distancias. Sirven para revisar el color y la geometría sin estar ahí.
+**Guardar:** 3–4 fotos del pasillo y del laboratorio con conos a distintas distancias. Sirven para revisar el color y la geometría sin estar ahí.
 
 ## 6. Registro de sensores para análisis
 

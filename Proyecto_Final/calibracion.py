@@ -2,7 +2,7 @@
 
 Un solo archivo, calibracion.json (junto a este modulo), lo escribe calibrar_sensores.py y lo
 lee enlaces.py antes de pasar cada lectura a la falda. Asi la calibracion afecta a TODO lo que
-usa la falda (esquivar, robot.py, diagnostico) sin recargar el firmware. Si el archivo no existe,
+usa la falda (esquivar, robot_total.py, diagnostico) sin recargar el firmware. Si el archivo no existe,
 no se corrige nada.
 
     TF-Luna:  real = k * medido + b          medido = dist_mm que ya entrega el firmware

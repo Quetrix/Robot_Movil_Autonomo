@@ -1,5 +1,5 @@
 #!/bin/bash
-# Arranque de la prueba SIN laptop (ESTADO.md, "Secuencia del dia de la prueba").
+# Arranque de la prueba SIN laptop (README.md de esta carpeta, "Prueba final").
 #
 #   ./arrancar.sh                              -> robot_total.py total (la prueba completa)
 #   ./arrancar.sh total --tramos 3.4,6.2,1.7   -> con otras opciones (las mismas de robot_total.py)

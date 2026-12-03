@@ -3,7 +3,7 @@
 # Al arrancar la Pi, NetworkManager intenta las redes WiFi guardadas (por prioridad).
 # Este script espera hasta ESPERA_S segundos a que wlan0 quede conectada como cliente.
 # Si lo logra, no hace nada (la Pi queda con internet). Si no, levanta el hotspot robot-ap.
-# Instalacion y uso: ESTADO.md, seccion "Red de la Pi".
+# Instalacion y uso: Documentos/Historial/Bitacora_pruebas.md, seccion "Red de la Pi".
 ESPERA_S=${ESPERA_S:-60}
 AP=${AP:-robot-ap}
 
