@@ -20,8 +20,8 @@ from falda import Falda
 from odometria import Odometria
 
 FIRMWARE = {
-    "loco": RAIZ.parent / "Avance_1_Locomocion/locomocion/locomocion.ino",
-    "perc": RAIZ.parent / "Avance_2_Percepcion/percepcion/percepcion.ino",
+    "loco": RAIZ.parent / "Firmware/locomocion/locomocion.ino",
+    "perc": RAIZ.parent / "Firmware/percepcion/percepcion.ino",
 }
 
 

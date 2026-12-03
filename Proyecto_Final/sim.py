@@ -2,8 +2,7 @@
 """Simulador para probar la Pi sin el robot: imita a los dos ESP32 (mismas tramas y comandos)
 y a la camara (conos y ArUco ya detectados), sobre el croquis de mapa.py.
 
-    python3 robot.py --sim            # corrida completa; al final dibuja sim_trayectoria.png
-    python3 sim.py                    # lo mismo con un resumen de choques y tiempo
+    python3 robot_total.py total --sim     # corrida completa (tambien afuera --sim / adentro --sim)
 
 No reemplaza las pruebas en el robot: los sensores son ideales con algo de ruido y la
 odometria tiene un error de escala y de rumbo fijo para que se note la correccion en cada puerta.

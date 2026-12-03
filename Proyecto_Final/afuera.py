@@ -6,7 +6,7 @@ Recorrido fijo (siempre el mismo, obstaculos fijos):
            -> AVANZAR tramo 3 (1.7 m, cruza P3) -> ADENTRO (entrada del laboratorio)
 
 Como avanza cada tramo: es una RECTA en el marco de la odometria (un punto y un rumbo). El robot la
-sigue sin desplazarse de lado (afuera el lateral no arranca: ESTADO.md 30 nov), apuntando a un punto
+sigue sin desplazarse de lado (afuera el lateral no arranca: bitacora 30 nov), apuntando a un punto
 de la recta 0.6 m adelante. Cada --segmento (1 m) se detiene, MIRA quieto y corrige:
   - ve la PUERTA del tramo (prioridad): mueve la recta para que pase por el centro de la puerta y
     corrige el rumbo hacia la normal de la puerta (todas las puertas de afuera se cruzan de frente);

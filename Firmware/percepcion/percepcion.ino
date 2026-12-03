@@ -6,7 +6,7 @@
 // MG996R con barrido continuo, 2 Sharp GP2Y0A21 fijos en L4 y, opcional,
 // el KY-032 trasero.
 //
-// Reemplaza a _respaldo/Percepcion_MG996_180 (v1.2): se elimino el panel
+// Reemplaza a Percepcion_MG996_180 v1.2 (rama git prueba-2dic): se elimino el panel
 // web, la memoria angular y la fusion. El ESP32 entrega cada muestra con
 // su tiempo y su angulo estimado; la Pi arma la matriz de angulos y
 // distancias (Proyecto_Final/falda.py).

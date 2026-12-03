@@ -35,13 +35,6 @@ PROGRAMAS = [
          "--piso afuera  --tramos 3.5,6.3,1.7  --tras-puerta 0.45,,0.4  --vel V  --sin-obstaculos  --sin-mapa  --giro-inicial 72  --giro-p4 -60  --aruco-id 1  --holonomico  --sin-reubicar  --adentro \"OPCIONES\"  --reiniciar-al-parar  --sim  --sim-lateral"),
         ("exportar_corrida.py", "Junta una corrida de registros/ en un .zip con resumen, video de la camara anotada y hoja de contactos",
          [], "[corrida]  --lista  --rapido 2  --sin-video"),
-        ("recorrido_manual.py", "Respaldo del exterior: manejar el robot desde la laptop, grabar PWM y sensores, y repetir la pasada",
-         [("(nada)", "menu interactivo: grabar / ajustar / correr / listar / borrar / terminar"),
-          ("grabar", "teleoperacion (w/s/a/d/q/e, potencia +/- 1-9, l lazo, m armar) y g = grabar pasada"),
-          ("ajustar", "compara las pasadas, promedio y mejor pasada en recorridos/recorrido_final.*"),
-          ("correr", "repite la mejor pasada: PWM grabado + correccion por odometria (o --modo trayectoria)"),
-          ("listar", "pasadas guardadas y el ultimo ajuste")],
-         "--pasada NOMBRE  --escala-pwm K  --sin-correccion  --modo trayectoria  --sim"),
     ]),
     ("PRUEBAS POR PARTES (en el robot)", [
         ("cruzar_puertas.py", "Cruza la puerta de conos que tiene enfrente y busca la siguiente, en cualquier lugar (sin croquis)",
@@ -75,12 +68,9 @@ PROGRAMAS = [
          [], "--puerto N  --camara N  --perfil NOMBRE"),
     ]),
     ("SIN ROBOT", [
-        ("sim.py", "Simulacion completa de la ruta (resumen de choques y tiempo, dibuja sim_trayectoria.png)", [], ""),
+        ("sim.py", "Simulador de los ESP32 y la camara; se usa con robot_total.py ... --sim", [], ""),
         ("mapa.py", "Lista los objetivos del croquis y dibuja mapa.png", [], ""),
         ("geometria_robot.py", "Imprime la geometria de sensores y la inclinacion optima de la camara", [], ""),
-        ("herramientas_conos/paso1_probar_camara.py", "Laptop: que camaras hay y a que fps", [], "--listar  --camara N"),
-        ("herramientas_conos/paso2_calibrar_color.py", "Laptop: rango de naranja con ventana", [], "--camara N  --imagen F"),
-        ("herramientas_conos/paso3_detectar_conos.py", "Laptop: deteccion de conos en vivo o en una foto", [], "--camara N  --imagen F"),
     ]),
 ]
 

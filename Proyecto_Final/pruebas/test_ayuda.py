@@ -13,7 +13,7 @@ import ayuda
 
 
 def ejecutables():
-    for ruta in glob.glob(str(RAIZ / "*.py")) + glob.glob(str(RAIZ / "herramientas_conos" / "*.py")):
+    for ruta in glob.glob(str(RAIZ / "*.py")):
         texto = open(ruta, encoding="utf-8").read()
         if '__name__ == "__main__"' in texto and not ruta.endswith("ayuda.py"):
             yield os.path.relpath(ruta, RAIZ).replace(os.sep, "/"), texto
@@ -44,7 +44,7 @@ class Ayuda(unittest.TestCase):
 
     def test_buscar_prefijo(self):
         self.assertEqual(ayuda.buscar("diag")[0], "diagnostico.py")
-        self.assertEqual(ayuda.buscar("paso2")[0], "herramientas_conos/paso2_calibrar_color.py")
+        self.assertEqual(ayuda.buscar("ver_c")[0], "ver_camara.py")
 
 
 if __name__ == "__main__":

@@ -1,8 +1,10 @@
+> **Documento histórico** (traspaso de la noche del 1 dic 2026). `ESTADO.md` es ahora [`Bitacora_pruebas.md`](Bitacora_pruebas.md).
+
 # Traspaso — 1 dic 2026, 20:00 (noche antes de la prueba)
 
-> **22:30: todo está en `main`.** Para mañana seguir la [secuencia del día en ESTADO.md](ESTADO.md#secuencia-del-día-de-la-prueba-2-dic-f3-03). `robot.py`, `navegacion.py` y `buscar_conos.py` ya no existen; la prueba se lanza con `Proyecto_Final/arrancar.sh`.
+> **22:30: todo está en `main`.** Para mañana seguir la [secuencia del día en ESTADO.md](Bitacora_pruebas.md#secuencia-del-día-de-la-prueba-2-dic-f3-03). `robot.py`, `navegacion.py` y `buscar_conos.py` ya no existen; la prueba se lanza con `Proyecto_Final/arrancar.sh`.
 
-Para seguir en otro chat o con otro agente. Leer junto con [`ESTADO.md`](ESTADO.md) (fuente de verdad, bitácora completa) y [`CLAUDE.md`](CLAUDE.md) (convenciones).
+Para seguir en otro chat o con otro agente. Leer junto con [`ESTADO.md`](Bitacora_pruebas.md) (fuente de verdad, bitácora completa) y [`CLAUDE.md`](../../CLAUDE.md) (convenciones).
 
 - **Repo:** github.com/Quetrix/Robot_Movil_Autonomo, rama **`1Diciembre`** (todo el trabajo del 1 dic). Respaldo de Afuera que funcionó "perfecto": rama `afuera-v1-respaldo` (commit 562208d).
 - **Prueba:** mié 2 dic 8:30, aula F3-03. **Informe y video:** antes del vie 4 dic 7:30.

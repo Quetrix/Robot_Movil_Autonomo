@@ -910,7 +910,7 @@ class Adentro(EA.Explorador):
         self.nota = "desvio: %.2f / %.2f m, frente %.2f m" % (hecho, self.a.desvio_max, min(frente, 9.99))
 
     # ------------------------------------------------------------ lateral en lazo abierto (despues de P4)
-    # 2 dic 13:05: con PWM directo a 255 (recorrido_manual.py, potencia 9) el robot SI se desplaza de lado; con el
+    # 2 dic 13:05: con PWM directo a 255 (teleop con PWM directo, potencia 9) el robot SI se desplaza de lado; con el
     # PI (comando V) no, porque I_TERM_MAX deja la rueda trabada en ~210. Sin tocar el firmware: el desvio de lado
     # manda el comando P (PWM directo) con la mezcla mecanum y corrige el rumbo con la misma mezcla.
     def _puede_lateral(self):

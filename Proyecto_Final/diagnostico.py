@@ -8,7 +8,7 @@
     python3 diagnostico.py servo B 60 150       # comando directo a percepcion: B / F / R / Z
     python3 diagnostico.py camara [--fotos 5]   # fps reales y conos vistos, guarda fotos
 
-En monitor y teleop todo queda en registros/<fecha_hora>/ como en robot.py.
+En monitor y teleop todo queda en registros/<fecha_hora>/ como en robot_total.py.
 """
 import argparse
 import math
